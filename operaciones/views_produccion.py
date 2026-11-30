@@ -9,6 +9,7 @@ import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from functools import cache
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -21,7 +22,7 @@ from django.contrib.auth import get_user_model  # 👈 agregado
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, IntegerField, Max, Q, Sum, Value
+from django.db.models import F, IntegerField, Max, Prefetch, Q, Sum, Value
 from django.db.models.functions import Cast, Replace
 from django.http import (Http404, HttpResponse, HttpResponseBadRequest,
                          HttpResponseForbidden, JsonResponse)
@@ -1441,53 +1442,39 @@ def _fmt_du_and_pid(s) -> tuple[str, str]:
     return project, project
 
 
-def _sync_monthly_totals(month: str, create_missing: bool = True) -> dict:
-    aliases = _month_aliases(month)
-
+def _servicios_produccion_mes(month):
     cond = Q()
-    for a in aliases:
-        cond |= Q(mes_produccion__icontains=a)
+    for alias in _month_aliases(month):
+        cond |= Q(mes_produccion__icontains=alias)
 
-    totals: dict[int, Decimal] = {}
-
-    servicios = (
-        ServicioCotizado.objects.filter(estado__in=ESTADOS_PROD_Y_AJUSTES)
-        .filter(cond)
-        .prefetch_related("trabajadores_asignados")
-        .only(
-            "id",
-            "du",
-            "id_claro",
-            "id_new",
-            "mes_produccion",
-            "monto_mmoo",
-            "estado",
+    return (
+        ServicioCotizado.objects.filter(cond, estado__in=ESTADOS_PROD_Y_AJUSTES)
+        .prefetch_related(
+            "trabajadores_asignados",
+            Prefetch("montos_tecnicos", to_attr="montos_tecnicos_precargados"),
         )
+        .only("id", "du", "id_claro", "id_new", "mes_produccion", "monto_mmoo",
+              "modalidad_pago_tecnicos", "detalle_tarea", "estado")
     )
 
-    for s in servicios:
-        asignados = list(s.trabajadores_asignados.all())
 
-        if not asignados:
-            continue
-
-        for tec in asignados:
-            parte = obtener_monto_tecnico(s, tec)
-
-            # Mantener el signo correcto de bonos,
-            # adelantos y descuentos.
+def _importes_produccion(servicios, tech_id=None):
+    for servicio in servicios:
+        for tecnico in servicio.trabajadores_asignados.all():
+            if tech_id is not None and tecnico.pk != tech_id:
+                continue
             parte = _monto_firmado_por_estado(
-                parte,
-                s.estado,
+                obtener_monto_tecnico(servicio, tecnico), servicio.estado,
             )
+            yield servicio, tecnico.pk, parte
 
-            totals[tec.id] = (
-                totals.get(
-                    tec.id,
-                    Decimal("0.00"),
-                )
-                + parte
-            )
+
+def _sync_monthly_totals(month: str, create_missing: bool = True, *, importes=None) -> dict:
+    totals: dict[int, Decimal] = {}
+    if importes is None:
+        importes = _importes_produccion(_servicios_produccion_mes(month))
+    for _, tech_id, importe in importes:
+        totals[tech_id] = totals.get(tech_id, Decimal("0.00")) + importe
 
     updated = created = deleted = 0
 
@@ -1620,9 +1607,15 @@ def admin_monthly_payments(request):
         MonthlyPayment.objects.filter(month__lte=current_month)
         .exclude(status="paid").order_by().values_list("month", flat=True).distinct()
     )
+    servicios_mes = cache(_servicios_produccion_mes)
+    detalles_pendientes = {}
     meses_recientes = {current_month, _prev_month(current_month)}
     for mes in sorted(meses_pendientes | meses_recientes):
-        _sync_monthly_totals(mes, create_missing=mes in meses_recientes)
+        importes = list(_importes_produccion(servicios_mes(mes)))
+        _sync_monthly_totals(
+            mes, create_missing=mes in meses_recientes, importes=importes,
+        )
+        detalles_pendientes[mes] = importes
 
     # Base: todos los no pagados con monto > 0
     top_qs = (
@@ -1646,88 +1639,22 @@ def admin_monthly_payments(request):
         "status", "month", "technician__first_name", "technician__last_name"
     )
 
-    # ============================================================
-    # DETALLE POR DU PARA CADA TÉCNICO Y MES
-    # ============================================================
-    # Hasta septiembre de 2026:
-    #   conservar el prorrateo histórico.
-    #
-    # Desde octubre de 2026:
-    #   utilizar la tarifa individual del técnico.
-    #
-    # Los ajustes mantienen su cálculo histórico y su signo.
-    #
-    # Esta función es de consulta:
-    #   NO modifica MonthlyPayment ni sus estados.
-    # ============================================================
-
-    def _details_for(tech_id: int, month: str):
-        aliases = _month_aliases(month)
-
-        cond = Q()
-        for a in aliases:
-            cond |= Q(mes_produccion__icontains=a)
-
+    @cache
+    def _details_for(tech_id, month):
         detalles = []
-
-        servicios = (
-            ServicioCotizado.objects.filter(estado__in=ESTADOS_PROD_Y_AJUSTES)
-            .filter(cond)
-            .prefetch_related("trabajadores_asignados")
-            .only(
-                "id",
-                "du",
-                "id_claro",
-                "id_new",
-                "mes_produccion",
-                "monto_mmoo",
-                "modalidad_pago_tecnicos",
-                "detalle_tarea",
-                "estado",
-            )
-        )
-
-        for s in servicios:
-            tecs = list(s.trabajadores_asignados.all())
-
-            if not tecs:
+        importes = detalles_pendientes.get(month)
+        if importes is None:
+            importes = _importes_produccion(servicios_mes(month), tech_id)
+        for servicio, asignado_id, subtotal in importes:
+            if asignado_id != tech_id:
                 continue
-
-            tecnico = next(
-                (t for t in tecs if t.id == tech_id),
-                None,
-            )
-
-            if tecnico is None:
-                continue
-
-            # Cálculo centralizado:
-            # - histórico: prorrateo
-            # - octubre 2026+: tarifa individual
-            # - ajustes: conservar cálculo histórico
-            parte = obtener_monto_tecnico(
-                s,
-                tecnico,
-            )
-
-            # Aplicar signo correcto a bonos, adelantos
-            # y descuentos, igual que en el flujo de pagos.
-            parte = _monto_firmado_por_estado(
-                parte,
-                s.estado,
-            )
-
-            du_label, project_id = _fmt_du_and_pid(s)
-
-            detalles.append(
-                {
-                    "du": du_label,
-                    "project_id": project_id,
-                    "subtotal": parte,
-                    "observacion": s.detalle_tarea if s.estado in AJ_POS | AJ_NEG else "",
-                }
-            )
-
+            du, proyecto = _fmt_du_and_pid(servicio)
+            detalles.append({
+                "du": du,
+                "project_id": proyecto,
+                "subtotal": subtotal,
+                "observacion": servicio.detalle_tarea if servicio.estado in AJ_POS | AJ_NEG else "",
+            })
         return detalles
 
     top = list(top_qs)
@@ -1800,11 +1727,11 @@ def admin_monthly_payments(request):
         bottom_list = tmp
 
     else:
-        bottom_list = list(bottom_qs)
+        bottom_list = bottom_qs
 
     # Paginación
     if cantidad == "todos":
-        pagina = bottom_list
+        pagina = list(bottom_list)
 
     else:
         try:

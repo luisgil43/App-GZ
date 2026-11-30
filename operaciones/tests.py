@@ -12,7 +12,9 @@ from django.contrib.auth import get_user_model
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.http import HttpResponse
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook
@@ -49,7 +51,12 @@ class AjusteProduccionMensualTests(TestCase):
 
         with patch("operaciones.views_produccion.timezone.localdate", return_value=date(2027, 1, 10)):
             self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
-            respuesta = self.client.get(reverse("operaciones:admin_monthly_payments"))
+            with CaptureQueriesContext(connection) as consultas:
+                respuesta = self.client.get(reverse("operaciones:admin_monthly_payments"))
+            self.assertEqual(sum(
+                "operaciones_montotecnicoservicio" in consulta["sql"]
+                for consulta in consultas
+            ), 1)
             self.assertContains(respuesta, "Bono por trabajo adicional 1")
             self.assertContains(respuesta, "Bono por trabajo adicional 2")
             self.assertEqual({p.amount for p in respuesta.context["top"]}, {Decimal("130000")})

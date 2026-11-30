@@ -303,10 +303,17 @@ def obtener_monto_tecnico(servicio, tecnico):
         # CONSULTAR MONTO INDIVIDUAL REGISTRADO
         # ----------------------------------------------------
 
-        monto_registrado = MontoTecnicoServicio.objects.filter(
-            servicio=servicio,
-            tecnico=tecnico,
-        ).first()
+        precargados = getattr(servicio, "montos_tecnicos_precargados", None)
+        if precargados is None:
+            monto_registrado = MontoTecnicoServicio.objects.filter(
+                servicio=servicio,
+                tecnico=tecnico,
+            ).first()
+        else:
+            monto_registrado = next(
+                (monto for monto in precargados if monto.tecnico_id == tecnico.pk),
+                None,
+            )
 
         # ----------------------------------------------------
         # SI EXISTE, DEVOLVER EL MONTO CONGELADO
