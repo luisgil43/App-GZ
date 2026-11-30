@@ -144,6 +144,9 @@
                           {{ du }}
                         {% endif %}
                       {% endwith %}
+                      {% if d.observacion %}
+                        <div class="mt-1 whitespace-pre-wrap break-words text-xs text-slate-600">{{ d.observacion }}</div>
+                      {% endif %}
                     </td>
                     <td class="p-2 text-right">$ {{ d.subtotal|formato_clp }} CLP</td>
                   </tr>
@@ -325,6 +328,9 @@
                             {{ du }}
                           {% endif %}
                         {% endwith %}
+                        {% if d.observacion %}
+                          <div class="mt-1 whitespace-pre-wrap break-words text-xs text-slate-600">{{ d.observacion }}</div>
+                        {% endif %}
                       </td>
                       <td class="p-2 text-right">$ {{ d.subtotal|formato_clp }} CLP</td>
                     </tr>

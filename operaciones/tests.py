@@ -1,4 +1,6 @@
 import json
+from datetime import date
+from decimal import Decimal
 from io import BytesIO
 from urllib.parse import urlencode
 from unittest.mock import patch
@@ -19,8 +21,52 @@ from usuarios.models import Rol
 
 from .models import (
     EntregableServicio, EvidenciaFoto, FormatoEntregable, RequisitoFoto, ServicioCotizado,
-    SesionFotos, SesionFotoTecnico,
+    SesionFotos, SesionFotoTecnico, MonthlyPayment, MontoTecnicoServicio,
 )
+
+
+class AjusteProduccionMensualTests(TestCase):
+    def test_bonos_posteriores_a_la_aprobacion_aparecen_en_ambas_vistas(self):
+        usuarios = get_user_model()
+        admin = usuarios.objects.create_superuser(username="admin_pagos")
+        produccion = ServicioCotizado.objects.create(
+            du="00000001", mes_produccion="Noviembre 2026", estado="aprobado_supervisor",
+            modalidad_pago_tecnicos="mmoo_cotizacion", monto_cotizado=200000, monto_mmoo=200000,
+        )
+        pagos = []
+        for numero, estado in enumerate(("pending_payment", "approved_user", "paid"), start=1):
+            tecnico = usuarios.objects.create_user(username=f"tecnico_pago_{numero}")
+            produccion.trabajadores_asignados.add(tecnico)
+            MontoTecnicoServicio.objects.create(servicio=produccion, tecnico=tecnico, monto=100000)
+            pagos.append(MonthlyPayment.objects.create(
+                technician=tecnico, month="2026-11", amount=100000, status=estado,
+            ))
+            bono = ServicioCotizado.objects.create(
+                du=f"{numero + 1:08d}", mes_produccion="Noviembre 2026", estado="ajuste_bono",
+                detalle_tarea=f"Bono por trabajo adicional {numero}", monto_cotizado=0, monto_mmoo=30000,
+            )
+            bono.trabajadores_asignados.add(tecnico)
+
+        with patch("operaciones.views_produccion.timezone.localdate", return_value=date(2027, 1, 10)):
+            self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+            respuesta = self.client.get(reverse("operaciones:admin_monthly_payments"))
+            self.assertContains(respuesta, "Bono por trabajo adicional 1")
+            self.assertContains(respuesta, "Bono por trabajo adicional 2")
+            self.assertEqual({p.amount for p in respuesta.context["top"]}, {Decimal("130000")})
+
+            for pago in pagos[:2]:
+                estado_original = pago.status
+                pago.refresh_from_db()
+                self.assertEqual(pago.amount, Decimal("130000"))
+                self.assertEqual(pago.status, estado_original)
+            pagos[2].refresh_from_db()
+            self.assertEqual(pagos[2].amount, Decimal("100000"))
+
+            MonthlyPayment.objects.filter(pk=pagos[0].pk).update(amount=100000)
+            self.client.force_login(pagos[0].technician, backend="django.contrib.auth.backends.ModelBackend")
+            respuesta = self.client.get(reverse("operaciones:user_monthly_payments"))
+            self.assertContains(respuesta, "Bono por trabajo adicional 1")
+            self.assertEqual(respuesta.context["mine"][0].display_amount, Decimal("130000"))
 
 
 @override_settings(DATA_UPLOAD_MAX_NUMBER_FIELDS=1000)

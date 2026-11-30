@@ -1491,22 +1491,7 @@ def _sync_monthly_totals(month: str, create_missing: bool = True) -> dict:
 
     updated = created = deleted = 0
 
-    # ============================================================
-    # PROTEGER PERÍODOS HISTÓRICOS
-    # ============================================================
-    #
-    # La sincronización de tarifas individuales
-    # comienza en octubre de 2026.
-    #
-    # Los pagos históricos existentes no se modifican.
-    # ============================================================
-
-    if month < "2026-10":
-        return {
-            "updated": 0,
-            "created": 0,
-            "deleted": 0,
-        }
+    historico = month < "2026-10"
 
     with transaction.atomic():
 
@@ -1528,33 +1513,15 @@ def _sync_monthly_totals(month: str, create_missing: bool = True) -> dict:
 
             if mp:
 
-                # ====================================================
-                # CORRECCIÓN: PROTEGER PAGOS APROBADOS Y PAGADOS
-                # ====================================================
-                #
-                # No modificar importes que ya fueron:
-                #
-                # - aprobados por el usuario;
-                # - enviados a pago;
-                # - pagados.
-                #
-                # Sólo se recalculan los estados que todavía
-                # permiten modificaciones.
-                # ====================================================
-
-                if mp.status in {
-                    "approved_user",
-                    "pending_payment",
-                    "paid",
-                }:
+                # Un pago pendiente puede incorporar ajustes posteriores a la aprobación.
+                if mp.status == "paid":
                     continue
 
                 if mp.amount != amount:
 
                     mp.amount = amount
 
-                    # Conservar el estado actual:
-                    # pending_user o rejected_user.
+                    # Conservar el estado actual de aprobación o rechazo.
 
                     mp.save(
                         update_fields=[
@@ -1565,7 +1532,7 @@ def _sync_monthly_totals(month: str, create_missing: bool = True) -> dict:
 
                     updated += 1
 
-            elif create_missing and amount != 0:
+            elif create_missing and not historico and amount != 0:
 
                 MonthlyPayment.objects.create(
                     technician_id=tech_id,
@@ -1585,7 +1552,7 @@ def _sync_monthly_totals(month: str, create_missing: bool = True) -> dict:
             # No eliminar pagos realizados ni registros
             # que ya tengan aprobación administrativa.
 
-            if mp.status in {
+            if historico or mp.status in {
                 "paid",
                 "approved_user",
                 "pending_payment",
@@ -1649,11 +1616,13 @@ def admin_monthly_payments(request):
     cantidad = (request.GET.get("cantidad") or "10").strip().lower()
 
     # ---------- TOP: lógica de pendientes ----------
-    prev_month = _prev_month(current_month)
-
-    # Siempre sincroniza mes anterior Y mes actual
-    _sync_monthly_totals(prev_month, create_missing=True)
-    _sync_monthly_totals(current_month, create_missing=True)
+    meses_pendientes = set(
+        MonthlyPayment.objects.filter(month__lte=current_month)
+        .exclude(status="paid").order_by().values_list("month", flat=True).distinct()
+    )
+    meses_recientes = {current_month, _prev_month(current_month)}
+    for mes in sorted(meses_pendientes | meses_recientes):
+        _sync_monthly_totals(mes, create_missing=mes in meses_recientes)
 
     # Base: todos los no pagados con monto > 0
     top_qs = (
@@ -1712,6 +1681,8 @@ def admin_monthly_payments(request):
                 "id_new",
                 "mes_produccion",
                 "monto_mmoo",
+                "modalidad_pago_tecnicos",
+                "detalle_tarea",
                 "estado",
             )
         )
@@ -1753,6 +1724,7 @@ def admin_monthly_payments(request):
                     "du": du_label,
                     "project_id": project_id,
                     "subtotal": parte,
+                    "observacion": s.detalle_tarea if s.estado in AJ_POS | AJ_NEG else "",
                 }
             )
 
@@ -2029,7 +2001,7 @@ def user_monthly_payments(request):
     """
     Vista del técnico:
     - Sincroniza los períodos con producción aprobada y ajustes.
-    - Conserva los pagos históricos anteriores a octubre de 2026.
+    - Conserva los importes de los pagos ya realizados.
     - Desde octubre de 2026 utiliza tarifas individuales.
     - Muestra el desglose por DU y el total mensual.
     - Conserva las reglas existentes de aprobación y rechazo.
@@ -2082,7 +2054,6 @@ def user_monthly_payments(request):
 
     for m in meses_a_sync:
 
-        # La función protege los registros históricos.
         _sync_monthly_totals(
             m,
             create_missing=True,
@@ -2122,6 +2093,8 @@ def user_monthly_payments(request):
                 "id_new",
                 "mes_produccion",
                 "monto_mmoo",
+                "modalidad_pago_tecnicos",
+                "detalle_tarea",
                 "estado",
             )
         )
@@ -2160,6 +2133,7 @@ def user_monthly_payments(request):
                     "du": du_label,
                     "project_id": project_id,
                     "subtotal": parte,
+                    "observacion": s.detalle_tarea if s.estado in AJ_POS | AJ_NEG else "",
                 }
             )
 
