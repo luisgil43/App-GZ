@@ -46,7 +46,10 @@ class MesProduccionCotizacionTests(TestCase):
         self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
         respuesta = self.client.get(url)
         self.assertContains(respuesta, "Guardar mes de producción")
-        self.assertNotContains(respuesta, 'name="detalle_tarea"')
+        self.assertContains(respuesta, 'name="detalle_tarea"')
+        self.assertContains(respuesta, "Proyecto y actividad")
+        self.assertTrue(respuesta.context["form"].fields["detalle_tarea"].disabled)
+        self.assertFalse(respuesta.context["form_mes"].fields["mes_produccion"].disabled)
         self.assertContains(self.client.post(url, {"mes_produccion": "Mes inválido"}),
                             "Selecciona un mes de producción válido.")
         self.assertEqual(cotizacion.values().get(), datos_originales)
@@ -60,6 +63,22 @@ class MesProduccionCotizacionTests(TestCase):
         self.assertEqual(cotizacion.values().get(), {**datos_originales, "mes_produccion": "Noviembre 2026"})
         self.assertEqual(list(servicio.trabajadores_asignados.all()), [tecnico])
         self.assertEqual(servicio.montos_tecnicos.get().monto, Decimal("100000"))
+
+        pm = usuarios.objects.create_user(username="pm_mes")
+        rol_pm, _ = Rol.objects.get_or_create(nombre="pm")
+        pm.roles.add(rol_pm)
+        self.client.force_login(pm, backend="django.contrib.auth.backends.ModelBackend")
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, "Guardar Cambios")
+        self.assertContains(respuesta, "Guardar mes de producción")
+        self.assertFalse(respuesta.context["form"].fields["detalle_tarea"].disabled)
+        respuesta = self.client.post(url, {
+            "accion": "guardar_mes_produccion", "mes_produccion": "Octubre 2026",
+            "detalle_tarea": "Otro detalle",
+        })
+        self.assertRedirects(respuesta, reverse("operaciones:listar_servicios_pm"),
+                             fetch_redirect_response=False)
+        self.assertEqual(cotizacion.values().get(), {**datos_originales, "mes_produccion": "Octubre 2026"})
 
 
 class AjusteProduccionMensualTests(TestCase):

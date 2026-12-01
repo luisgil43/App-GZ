@@ -300,7 +300,7 @@
           </h1>
 
           <p class="mt-1 text-sm text-slate-500">
-            {% if solo_mes %}Cambia el mes de producción durante la revisión del supervisor.{% else %}Actualiza la información comercial y operacional de la cotización.{% endif %}
+            Actualiza la información comercial y operacional de la cotización.
           </p>
 
         </div>
@@ -346,7 +346,6 @@
 
         <div class="mb-6">
 
-          {% if not solo_mes %}
           <div class="mb-4">
 
             <h2 class="text-sm font-black uppercase tracking-wide text-slate-800">
@@ -354,17 +353,19 @@
             </h2>
 
             <p class="mt-1 text-xs text-slate-500">
-              Puedes modificar el ID Claro. Si existe en la base,
-              Región e ID NEW se actualizarán automáticamente.
+              {% if solo_mes %}
+                Durante la revisión del supervisor puedes editar el mes de producción.
+              {% else %}
+                Puedes modificar el ID Claro. Si existe en la base,
+                Región e ID NEW se actualizarán automáticamente.
+              {% endif %}
             </p>
 
           </div>
 
-          {% endif %}
 
           <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
 
-            {% if not solo_mes %}
             <!-- ============================================= -->
             <!-- ID CLARO                                      -->
             <!-- ============================================= -->
@@ -403,11 +404,11 @@
             </div>
 
             <!-- ============================================= -->
-            {% endif %}
 
             <!-- MES PRODUCCIÓN                                -->
             <!-- ============================================= -->
 
+            {% with campo_mes=form_mes.mes_produccion|default:form.mes_produccion %}
             <div>
 
               <label
@@ -427,7 +428,7 @@
 
               <div class="hidden">
 
-                {{ form.mes_produccion|attr:"id:id_mes_produccion"|attr:"required" }}
+                {{ campo_mes|attr:"id:id_mes_produccion"|attr:"required" }}
 
               </div>
 
@@ -465,8 +466,8 @@
                         id="monthPickerLabel"
                         class="text-sm font-black text-slate-800"
                       >
-                        {% if form.mes_produccion.value %}
-                          {{ form.mes_produccion.value }}
+                        {% if campo_mes.value %}
+                          {{ campo_mes.value }}
                         {% else %}
                           Seleccionar mes
                         {% endif %}
@@ -541,15 +542,16 @@
 
               </div>
 
-              {{ form.mes_produccion.errors }}
+              {{ campo_mes.errors }}
 
             </div>
+
+            {% endwith %}
 
             <!-- ============================================= -->
             <!-- ID NEW                                        -->
             <!-- ============================================= -->
 
-            {% if not solo_mes %}
             <div>
 
               <label for="id_id_new" class="field-label">
@@ -562,12 +564,10 @@
 
             </div>
 
-            {% endif %}
           </div>
 
         </div>
 
-        {% if not solo_mes %}
         <!-- ================================================= -->
         <!-- PROYECTO Y ACTIVIDAD                              -->
         <!-- ================================================= -->
@@ -700,6 +700,7 @@
                   type="text"
                   id="id_monto_cotizado"
                   name="monto_cotizado"
+                  {% if solo_mes %}disabled{% endif %}
                   value="{{ form.monto_cotizado.value|default_if_none:'' }}"
                   class="cotizacion-field con-prefijo-uf"
                   inputmode="decimal"
@@ -748,6 +749,7 @@
                   type="text"
                   id="id_monto_mmoo"
                   name="monto_mmoo"
+                  {% if solo_mes %}disabled{% endif %}
                   value="{{ form.monto_mmoo.value|default_if_none:'' }}"
                   class="cotizacion-field con-prefijo-clp"
                   inputmode="decimal"
@@ -830,7 +832,6 @@
 
         </div>
 
-        {% endif %}
 
       </div>
 
@@ -873,6 +874,12 @@
         >
           💾 {% if solo_mes %}Guardar mes de producción{% else %}Guardar Cambios{% endif %}
         </button>
+        {% if puede_cambiar_mes and not solo_mes %}
+          <button type="submit" name="accion" value="guardar_mes_produccion" formnovalidate
+                  class="rounded-xl border border-teal-600 bg-white px-5 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50">
+            Guardar mes de producción
+          </button>
+        {% endif %}
 
       </div>
 

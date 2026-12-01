@@ -2964,38 +2964,37 @@ def editar_servicio_cotizado(request, pk):
     ):
         next_url = ""
 
-    solo_mes = servicio.estado == "en_revision_supervisor" and request.user.es_admin_general
-    if solo_mes:
-        form = MesProduccionCotizacionForm(
+    puede_cambiar_mes = servicio.estado == "en_revision_supervisor" and (
+        request.user.es_admin_general or request.user.es_pm
+    )
+    puede_editar = servicio.estado in {"cotizado", "aprobado_pendiente"} or (
+        request.user.is_superuser or request.user.es_facturacion or request.user.es_pm
+    )
+    solo_mes = puede_cambiar_mes and not puede_editar
+    guardar_mes = request.POST.get("accion") == "guardar_mes_produccion"
+    form_mes = None
+    if puede_cambiar_mes and (guardar_mes or solo_mes):
+        form_mes = MesProduccionCotizacionForm(
             request.POST if request.method == "POST" else None, instance=servicio,
         )
-        if request.method == "POST" and form.is_valid():
+        if request.method == "POST" and form_mes.is_valid():
             actualizado = ServicioCotizado.objects.filter(
                 pk=pk, estado="en_revision_supervisor",
-            ).update(mes_produccion=form.cleaned_data["mes_produccion"])
+            ).update(mes_produccion=form_mes.cleaned_data["mes_produccion"])
             if actualizado:
                 messages.success(request, "Mes de producción actualizado.")
             else:
                 messages.error(request, "La cotización ya no está en revisión del supervisor.")
             return redirect(next_url or "operaciones:listar_servicios_pm")
-        return render(request, "operaciones/editar_servicio_cotizado.html", {
-            "form": form, "servicio": servicio, "next_url": next_url, "solo_mes": True,
-        })
-
-    if request.POST.get("accion") == "guardar_mes_produccion":
-        messages.error(request, "Este guardado está disponible para administración durante la revisión del supervisor.")
+    elif guardar_mes:
+        messages.error(request, "PM y Administración pueden cambiar el mes durante la revisión del supervisor.")
         return redirect(next_url or "operaciones:listar_servicios_pm")
 
     # ====================================================
     # PERMISOS ORIGINALES
     # ====================================================
 
-    if servicio.estado not in [
-        "cotizado",
-        "aprobado_pendiente",
-    ] and not (
-        request.user.is_superuser or request.user.es_facturacion or request.user.es_pm
-    ):
+    if not puede_editar and not puede_cambiar_mes:
 
         messages.error(
             request,
@@ -3030,7 +3029,13 @@ def editar_servicio_cotizado(request, pk):
     # FORMULARIO
     # ====================================================
 
-    if request.method == "POST":
+    if solo_mes or form_mes is not None:
+        form = ServicioCotizadoForm(instance=servicio)
+        if solo_mes:
+            for nombre, campo in form.fields.items():
+                if nombre != "mes_produccion":
+                    campo.disabled = True
+    elif request.method == "POST":
 
         form = ServicioCotizadoForm(
             request.POST,
@@ -3243,6 +3248,9 @@ def editar_servicio_cotizado(request, pk):
         "operaciones/editar_servicio_cotizado.html",
         {
             "form": form,
+            "form_mes": form_mes,
+            "solo_mes": solo_mes,
+            "puede_cambiar_mes": puede_cambiar_mes,
             "servicio": servicio,
             "next_url": next_url,
             "actividades_disponibles": actividades_disponibles,
