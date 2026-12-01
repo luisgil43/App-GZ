@@ -300,7 +300,7 @@
           </h1>
 
           <p class="mt-1 text-sm text-slate-500">
-            Actualiza la información comercial y operacional de la cotización.
+            {% if solo_mes %}Cambia el mes de producción durante la revisión del supervisor.{% else %}Actualiza la información comercial y operacional de la cotización.{% endif %}
           </p>
 
         </div>
@@ -316,6 +316,7 @@
     <form method="post" id="editarCotizacionForm">
 
       {% csrf_token %}
+      {% if solo_mes %}<input type="hidden" name="accion" value="guardar_mes_produccion">{% endif %}
 
       <input
         type="hidden"
@@ -345,6 +346,7 @@
 
         <div class="mb-6">
 
+          {% if not solo_mes %}
           <div class="mb-4">
 
             <h2 class="text-sm font-black uppercase tracking-wide text-slate-800">
@@ -358,8 +360,11 @@
 
           </div>
 
+          {% endif %}
+
           <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
 
+            {% if not solo_mes %}
             <!-- ============================================= -->
             <!-- ID CLARO                                      -->
             <!-- ============================================= -->
@@ -398,6 +403,8 @@
             </div>
 
             <!-- ============================================= -->
+            {% endif %}
+
             <!-- MES PRODUCCIÓN                                -->
             <!-- ============================================= -->
 
@@ -542,6 +549,7 @@
             <!-- ID NEW                                        -->
             <!-- ============================================= -->
 
+            {% if not solo_mes %}
             <div>
 
               <label for="id_id_new" class="field-label">
@@ -554,10 +562,12 @@
 
             </div>
 
+            {% endif %}
           </div>
 
         </div>
 
+        {% if not solo_mes %}
         <!-- ================================================= -->
         <!-- PROYECTO Y ACTIVIDAD                              -->
         <!-- ================================================= -->
@@ -820,6 +830,8 @@
 
         </div>
 
+        {% endif %}
+
       </div>
 
       <!-- ================================================= -->
@@ -859,7 +871,7 @@
             hover:-translate-y-0.5 hover:shadow-lg
           "
         >
-          💾 Guardar Cambios
+          💾 {% if solo_mes %}Guardar mes de producción{% else %}Guardar Cambios{% endif %}
         </button>
 
       </div>

@@ -32,6 +32,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_str
 from django.utils.html import escape
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.timezone import is_aware, now
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
@@ -60,7 +61,7 @@ from usuarios.utils import \
     crear_notificacion  # asegúrate de tener esta función
 
 from .forms import MovimientoUsuarioForm  # crearemos este form
-from .forms import (ServicioCotizadoForm, SitioMovilForm, validar_rut_chileno,
+from .forms import (MesProduccionCotizacionForm, ServicioCotizadoForm, SitioMovilForm, validar_rut_chileno,
                     verificar_rut_sii)
 from .models import (RequisitoFoto, ServicioCotizado, SesionFotos,
                      SesionFotoTecnico, SitioMovil)
@@ -2955,8 +2956,35 @@ def editar_servicio_cotizado(request, pk):
 
     next_url = request.POST.get("next") or request.GET.get("next") or ""
 
-    if next_url and not next_url.startswith("/"):
+    if next_url and (
+        not next_url.startswith("/")
+        or not url_has_allowed_host_and_scheme(
+            next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+        )
+    ):
         next_url = ""
+
+    solo_mes = servicio.estado == "en_revision_supervisor" and request.user.es_admin_general
+    if solo_mes:
+        form = MesProduccionCotizacionForm(
+            request.POST if request.method == "POST" else None, instance=servicio,
+        )
+        if request.method == "POST" and form.is_valid():
+            actualizado = ServicioCotizado.objects.filter(
+                pk=pk, estado="en_revision_supervisor",
+            ).update(mes_produccion=form.cleaned_data["mes_produccion"])
+            if actualizado:
+                messages.success(request, "Mes de producción actualizado.")
+            else:
+                messages.error(request, "La cotización ya no está en revisión del supervisor.")
+            return redirect(next_url or "operaciones:listar_servicios_pm")
+        return render(request, "operaciones/editar_servicio_cotizado.html", {
+            "form": form, "servicio": servicio, "next_url": next_url, "solo_mes": True,
+        })
+
+    if request.POST.get("accion") == "guardar_mes_produccion":
+        messages.error(request, "Este guardado está disponible para administración durante la revisión del supervisor.")
+        return redirect(next_url or "operaciones:listar_servicios_pm")
 
     # ====================================================
     # PERMISOS ORIGINALES

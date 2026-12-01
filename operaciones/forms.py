@@ -14,6 +14,20 @@ from facturacion.models import CartolaMovimiento, TipoGasto
 from .models import ActividadProyecto, ServicioCotizado, SitioMovil
 
 
+class MesProduccionCotizacionForm(forms.ModelForm):
+    class Meta:
+        model = ServicioCotizado
+        fields = ("mes_produccion",)
+
+    def clean_mes_produccion(self):
+        from .services.tarifas import normalizar_mes_produccion
+
+        mes = self.cleaned_data["mes_produccion"]
+        if normalizar_mes_produccion(mes) is None:
+            raise forms.ValidationError("Selecciona un mes de producción válido.")
+        return mes
+
+
 class ServicioCotizadoForm(forms.ModelForm):
     monto_cotizado = forms.CharField()
     monto_mmoo = forms.CharField(required=False)

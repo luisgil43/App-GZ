@@ -27,6 +27,41 @@ from .models import (
 )
 
 
+class MesProduccionCotizacionTests(TestCase):
+    def test_admin_solo_cambia_mes_mientras_esta_en_revision(self):
+        usuarios = get_user_model()
+        admin = usuarios.objects.create_user(username="admin_mes")
+        rol, _ = Rol.objects.get_or_create(nombre="admin")
+        admin.roles.add(rol)
+        tecnico = usuarios.objects.create_user(username="tecnico_mes")
+        servicio = ServicioCotizado.objects.create(
+            mes_produccion="Diciembre 2026", estado="en_revision_supervisor",
+            detalle_tarea="Mantenimiento", monto_cotizado=200000, monto_mmoo=100000,
+        )
+        servicio.trabajadores_asignados.add(tecnico)
+        MontoTecnicoServicio.objects.create(servicio=servicio, tecnico=tecnico, monto=100000)
+        cotizacion = ServicioCotizado.objects.filter(pk=servicio.pk)
+        datos_originales = cotizacion.values().get()
+        url = reverse("operaciones:editar_servicio_cotizado", args=[servicio.pk])
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, "Guardar mes de producción")
+        self.assertNotContains(respuesta, 'name="detalle_tarea"')
+        self.assertContains(self.client.post(url, {"mes_produccion": "Mes inválido"}),
+                            "Selecciona un mes de producción válido.")
+        self.assertEqual(cotizacion.values().get(), datos_originales)
+
+        respuesta = self.client.post(url, {
+            "accion": "guardar_mes_produccion", "mes_produccion": "Noviembre 2026",
+            "estado": "cotizado", "detalle_tarea": "Otro detalle", "monto_mmoo": "1",
+        })
+        self.assertRedirects(respuesta, reverse("operaciones:listar_servicios_pm"),
+                             fetch_redirect_response=False)
+        self.assertEqual(cotizacion.values().get(), {**datos_originales, "mes_produccion": "Noviembre 2026"})
+        self.assertEqual(list(servicio.trabajadores_asignados.all()), [tecnico])
+        self.assertEqual(servicio.montos_tecnicos.get().monto, Decimal("100000"))
+
+
 class AjusteProduccionMensualTests(TestCase):
     def test_bonos_posteriores_a_la_aprobacion_aparecen_en_ambas_vistas(self):
         usuarios = get_user_model()
