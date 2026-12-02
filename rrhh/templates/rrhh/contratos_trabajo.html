@@ -1,35 +1,26 @@
 {% extends 'dashboard/base.html' %}
 
 {% block content %}
-<div class="bg-slate-50 min-h-[calc(100vh-90px)] -mx-3 sm:mx-0 px-3 py-4 sm:p-6">
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% if autorizacion_documental_habilitada %}
+    {% url 'rrhh:autorizacion_documental' as autorizaciones_url %}
+  {% endif %}
+  {% include "rrhh/_encabezado_trabajador.html" with titulo="📑 Mis contratos y documentos" accion_url=autorizaciones_url accion_texto="📄 Mis autorizaciones" %}
+  {% include "rrhh/_tabla_trabajador_estilos.html" %}
 
-  <!-- Header -->
-  <div class="bg-white border border-slate-200 rounded-none sm:rounded-3xl shadow-sm overflow-hidden mb-5">
-    <div class="p-5 sm:p-6">
-      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-
-        <div>
-          <div class="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700 mb-3">
-            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-            Mi documentación laboral
-          </div>
-
-          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            📑 Mis Contratos y Documentos
-          </h1>
-
-          <p class="text-sm sm:text-base text-slate-500 mt-1 max-w-4xl">
-            Aquí puedes revisar tus contratos, anexos, finiquitos y documentos laborales disponibles en la plataforma.
-          </p>
-        </div>
-
-        <div class="inline-flex items-center gap-2 rounded-full bg-slate-100 text-slate-600 px-4 py-2 text-sm font-bold w-fit">
-          {{ cantidad_documentos }} documento(s)
-        </div>
-
-      </div>
-    </div>
-  </div>
+  {% if ejemplares_entregados %}
+    <details class="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+      <summary class="cursor-pointer font-semibold">Mis ejemplares finales</summary>
+      <ul class="mt-2 divide-y divide-slate-200">
+        {% for entrega in ejemplares_entregados %}
+          <li class="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span>{{ entrega.titulo }} · {{ entrega.registrada_en|date:"d/m/Y" }}</span>
+            <a class="text-sm font-semibold text-sky-800 hover:underline" href="{% url 'rrhh:descargar_ejemplar_laboral' entrega.pk %}">Descargar PDF</a>
+          </li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
 
   {% if documento_principal %}
 
@@ -147,7 +138,7 @@
             {% if documento_principal.archivo %}
               <a href="{% url 'rrhh:descargar_contrato' documento_principal.id %}"
                  class="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-bold text-sm"
-                 target="_blank">
+                 target="_blank" rel="noopener">
                 ⬇️ Descargar PDF
               </a>
             {% else %}
@@ -181,25 +172,25 @@
 
       <div id="historial-documentos" class="hidden">
         <div class="overflow-x-auto">
-          <table class="w-full text-sm min-w-[1000px]" style="white-space: nowrap;">
-            <thead class="bg-slate-50 text-slate-600 uppercase text-xs tracking-wide">
-              <tr>
-                <th class="px-4 py-3 text-left">Tipo</th>
-                <th class="px-4 py-3 text-left">Fecha inicio</th>
-                <th class="px-4 py-3 text-left">Fecha término</th>
-                <th class="px-4 py-3 text-left">Status</th>
-                <th class="px-4 py-3 text-left">Estado interno</th>
-                <th class="px-4 py-3 text-left">Observación</th>
-                <th class="px-4 py-3 text-left">Documento</th>
+          <table role="table" class="tabla-rrhh w-full text-sm ">
+            <thead role="rowgroup" class="bg-slate-50 text-slate-600 uppercase text-xs tracking-wide">
+              <tr role="row">
+                <th scope="col" class="px-4 py-3 text-left">Tipo</th>
+                <th scope="col" class="px-4 py-3 text-left">Fecha inicio</th>
+                <th scope="col" class="px-4 py-3 text-left">Fecha término</th>
+                <th scope="col" class="px-4 py-3 text-left">Status</th>
+                <th scope="col" class="px-4 py-3 text-left">Estado interno</th>
+                <th scope="col" class="px-4 py-3 text-left">Observación</th>
+                <th scope="col" class="px-4 py-3 text-left">Documento</th>
               </tr>
             </thead>
 
-            <tbody class="divide-y divide-slate-100 text-slate-700">
+            <tbody role="rowgroup" class="divide-y divide-slate-100 text-slate-700">
               {% for contrato in documentos %}
-                <tr class="{% if documento_principal and contrato.id == documento_principal.id %}bg-emerald-50/40{% else %}hover:bg-slate-50{% endif %}">
+                <tr role="row" class="{% if documento_principal and contrato.id == documento_principal.id %}bg-emerald-50/40{% else %}hover:bg-slate-50{% endif %}">
 
                   <!-- Tipo -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Tipo" class="px-4 py-3">
                     {% if contrato.tipo_documento_laboral %}
                       <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold border border-blue-100">
                         {{ contrato.tipo_documento_laboral.nombre }}
@@ -218,12 +209,12 @@
                   </td>
 
                   <!-- Fecha inicio -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Fecha de inicio" class="px-4 py-3">
                     {{ contrato.fecha_inicio|date:"Y-m-d" }}
                   </td>
 
                   <!-- Fecha término -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Fecha de término" class="px-4 py-3">
                     {% if contrato.tipo_documento_laboral and contrato.tipo_documento_laboral.cierra_relacion_laboral %}
                       <span class="text-red-600 font-bold">No aplica</span>
                     {% elif contrato.fecha_termino %}
@@ -234,7 +225,7 @@
                   </td>
 
                   <!-- Status -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Vigencia" class="px-4 py-3">
                     {% if contrato.tipo_documento_laboral and contrato.tipo_documento_laboral.cierra_relacion_laboral %}
                       <span class="inline-flex px-2.5 py-1 rounded-full bg-red-50 text-red-700 text-xs font-bold border border-red-100">
                         Cierre laboral
@@ -259,7 +250,7 @@
                   </td>
 
                   <!-- Estado interno -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Estado interno" class="px-4 py-3">
                     {% if contrato.activo %}
                       <span class="inline-flex px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-100">
                         Activo
@@ -272,7 +263,7 @@
                   </td>
 
                   <!-- Observación -->
-                  <td class="px-4 py-3 max-w-[320px]">
+                  <td role="cell" data-label="Observación" class="px-4 py-3 max-w-[320px]">
                     {% if contrato.observacion %}
                       <div class="text-slate-700 whitespace-normal leading-relaxed">
                         {{ contrato.observacion }}
@@ -283,11 +274,11 @@
                   </td>
 
                   <!-- PDF -->
-                  <td class="px-4 py-3">
+                  <td role="cell" data-label="Documento" class="px-4 py-3">
                     {% if contrato.archivo %}
                       <a href="{% url 'rrhh:descargar_contrato' contrato.id %}"
                          class="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-bold"
-                         target="_blank">
+                         target="_blank" rel="noopener">
                         ⬇️ Descargar PDF
                       </a>
                     {% else %}
@@ -325,7 +316,7 @@
 
   {% endif %}
 
-</div>
+</main>
 
 <script>
 (function () {

@@ -1,11 +1,10 @@
 {% extends "dashboard_admin/base.html" %}
 
 {% block dashboard_content %}
-<div class="bg-white p-6 rounded-2xl shadow max-w-3xl mx-auto mt-6">
-  <h2 class="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-    <i class="lucide lucide-upload-cloud text-blue-600"></i>
-    Subir Documento de Trabajador
-  </h2>
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'rrhh:listado_documentos' as volver_url %}
+  {% include "rrhh/_encabezado_admin.html" with titulo="Subir documento del trabajador" volver_url=volver_url volver_texto="Volver al listado" %}
+  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 {% if form.non_field_errors %}
   <div class="mb-4 bg-red-100 text-red-800 text-sm p-3 rounded-xl">
     {% for error in form.non_field_errors %}
@@ -67,9 +66,10 @@
     </div>
 
     <div class="flex justify-end gap-4">
-      <a href="#" onclick="history.back()" class="px-4 py-2 rounded-xl bg-gray-200 text-gray-700 hover:bg-gray-300">Cancelar</a>
+      <a href="{% url 'rrhh:listado_documentos' %}" class="px-4 py-2 rounded-xl bg-gray-200 text-gray-700 hover:bg-gray-300">Cancelar</a>
       <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-700">Subir Documento</button>
     </div>
   </form>
 </div>
+</main>
 {% endblock %}

@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -21,6 +22,7 @@ from planificacion.services.planificacion_diaria import (
     obtener_servicios_operacionales_por_sitio,
     obtener_sitios_pendientes_planificacion_diaria,
 )
+from planificacion.services.planificacion_semanal import obtener_candidatos_batch
 
 
 class CargaPlanificacionDiariaTests(TestCase):
@@ -47,6 +49,53 @@ class CargaPlanificacionDiariaTests(TestCase):
             monto_cotizado=0,
             estado=estado,
         )
+
+    def test_batch_libera_pendientes_cuando_termina_su_semana_asignada(self):
+        actual = BatchPlanificacionSemanal.objects.create(
+            planificacion=self.mensual, fecha_inicio=date(2026, 11, 30),
+        )
+        futura = BatchPlanificacionSemanal.objects.create(
+            planificacion=self.mensual, fecha_inicio=date(2026, 12, 7),
+        )
+        pendiente = self.crear_sitio("01_111", "planificado")
+        pendiente.fecha_planificada = self.batch.fecha_inicio
+        pendiente.save(update_fields=["fecha_planificada"])
+        sin_fecha = self.crear_sitio("01_112", "bloqueado")
+        programado = self.crear_sitio("01_113", "pendiente")
+        programado.fecha_planificada = actual.fecha_inicio
+        programado.save(update_fields=["fecha_planificada"])
+        futuro_sin_fecha = self.crear_sitio("01_115", "pendiente")
+        completado = self.crear_sitio("01_114", "planificado")
+        self.crear_servicio(completado, "aprobado_supervisor")
+        for sitio, batch, estado in (
+            (pendiente, self.batch, "confirmado"),
+            (sin_fecha, self.batch, "sin_respuesta"),
+            (programado, futura, "confirmado"),
+            (programado, self.batch, "seleccionado"),
+            (futuro_sin_fecha, futura, "rechazado"),
+            (completado, self.batch, "confirmado"),
+        ):
+            SitioBatchSemanal.objects.create(sitio_planificado=sitio, batch=batch, estado=estado)
+
+        with patch("planificacion.services.liberacion_semanal.timezone.localdate", return_value=date(2026, 11, 29)):
+            obtener_candidatos_batch(actual)
+            self.assertEqual(pendiente.participaciones_batch.get().estado, "confirmado")
+        with patch("planificacion.services.liberacion_semanal.timezone.localdate", return_value=date(2026, 11, 30)):
+            candidatos = set(obtener_candidatos_batch(actual).values_list("pk", flat=True))
+            self.assertEqual(candidatos, {pendiente.pk, sin_fecha.pk})
+
+        for sitio in (pendiente, sin_fecha):
+            sitio.refresh_from_db()
+            self.assertEqual(sitio.estado_permiso, "sin_gestion")
+            self.assertEqual(sitio.estado, "pendiente")
+            self.assertIsNone(sitio.fecha_planificada)
+            self.assertEqual(sitio.participaciones_batch.get().estado, "reemplazado")
+        programado.refresh_from_db()
+        self.assertEqual(programado.fecha_planificada, actual.fecha_inicio)
+        self.assertEqual(programado.participaciones_batch.get(batch=futura).estado, "confirmado")
+        self.assertEqual(programado.participaciones_batch.get(batch=self.batch).estado, "reemplazado")
+        self.assertEqual(futuro_sin_fecha.participaciones_batch.get().estado, "rechazado")
+        self.assertEqual(completado.participaciones_batch.get().estado, "confirmado")
 
     def test_historial_se_muestra_por_paginas(self):
         for semanas in range(1, 13):

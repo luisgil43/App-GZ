@@ -1,0 +1,96 @@
+{% extends "dashboard_admin/base.html" %}
+{% block dashboard_content %}
+<main class="mx-auto max-w-3xl space-y-5 px-4 py-6">
+  {% include "rrhh/_encabezado_registro_firmas.html" with titulo="Registro de huella" subtitulo=trabajador.get_full_name|default:trabajador.username accion_url=firma_url accion_texto="Gestionar firma gráfica" %}
+  <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+    <h2 class="font-semibold">Finalidad del registro</h2>
+    <p class="text-sm text-slate-700">{{ finalidad }}</p>
+  </section>
+  {% if activo %}
+    <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 class="font-semibold">Huella registrada</h2>
+      <p>Fecha límite de uso {{ activo.vence_el|date:"d/m/Y" }}</p>
+      <a class="font-semibold text-sky-800 hover:underline" href="{% url 'rrhh:descargar_ejemplar_laboral' activo.respaldo_id %}">Consultar anexo o contrato firmado</a>
+      <form method="post" class="space-y-2">
+        {% csrf_token %}
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" required name="confirmo_revocacion" class="mt-1">
+          <span>Confirmo la revocación y eliminación de la captura guardada en este registro.</span>
+        </label>
+        <button name="accion" value="revocar" class="rounded-lg border border-red-300 px-3 py-2 text-red-800">Revocar registro</button>
+      </form>
+    </section>
+  {% elif form %}
+    <form method="post" enctype="multipart/form-data" class="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+      {% csrf_token %}
+      <p class="text-sm text-slate-700">Carga la captura obtenida en oficina y selecciona el anexo o contrato que respalda el registro.</p>
+      {% if not form.respaldo.field.queryset.exists %}
+        <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Primero registra en RR. HH. el ejemplar final del contrato o anexo que contiene la autorización específica de uso de huella. Una vez registrado, aparecerá en este selector.
+        </p>
+      {% endif %}
+      {{ form.non_field_errors }}
+      <div class="grid gap-4 md:grid-cols-2">
+      {% for campo in form %}
+        <div class="space-y-1 text-sm {% if campo.name == 'respaldo' or campo.name == 'confirmacion' %}md:col-span-2{% endif %}">
+          {% if campo.name == "confirmacion" %}
+            <label class="flex items-start gap-2">{{ campo }} <span>{{ campo.label }}</span></label>
+          {% else %}
+            <label class="block font-semibold" for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+            <div class="[&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:p-2 [&_select]:w-full [&_select]:rounded-lg [&_select]:border [&_select]:p-2">{{ campo }}</div>
+          {% endif %}
+          {% if campo.help_text %}
+            <p id="{{ campo.auto_id }}_helptext" class="text-xs text-slate-600">{{ campo.help_text }}</p>
+          {% endif %}
+          {% if campo.name == "respaldo" %}
+            <p class="text-xs text-slate-600">El anexo laboral debe constar por escrito y llevar la firma del trabajador y del empleador. El artículo 11 del Código del Trabajo no exige notarización como regla general.</p>
+          {% endif %}
+          <div class="text-red-700">{{ campo.errors }}</div>
+        </div>
+      {% endfor %}
+      </div>
+      <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Guardar huella cifrada</button>
+    </form>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <style>
+      .flatpickr-calendar {
+        border-radius: 0.875rem;
+        box-shadow: 0 12px 35px rgb(15 23 42 / 18%);
+        overflow: hidden;
+      }
+      .flatpickr-day.selected, .flatpickr-day.selected:hover {
+        background: #075985;
+        border-color: #075985;
+      }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
+    <script>
+      const fechaLimiteHuella = document.getElementById("{{ form.vence_el.id_for_label }}");
+      if (fechaLimiteHuella && window.flatpickr?.l10ns.es) {
+        flatpickr(fechaLimiteHuella, {
+          locale: "es",
+          minDate: fechaLimiteHuella.min,
+          dateFormat: "Y-m-d",
+          disableMobile: true,
+          altInput: true,
+          altFormat: "d/m/Y",
+          onReady(_, __, calendario) {
+            if (!calendario.altInput) return;
+            const id = fechaLimiteHuella.id;
+            fechaLimiteHuella.id = id + "_valor";
+            calendario.altInput.id = id;
+            calendario.altInput.placeholder = "Selecciona una fecha";
+            calendario.altInput.setAttribute("aria-describedby", id + "_helptext");
+          }
+        });
+      }
+    </script>
+  {% else %}
+    <section class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+      <h2 class="font-semibold">Registro no disponible</h2>
+      <p class="mt-1">{{ motivo }}</p>
+    </section>
+  {% endif %}
+</main>
+{% endblock %}

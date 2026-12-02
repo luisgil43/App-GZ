@@ -1,6 +1,7 @@
 # models_rrhh
 
 from datetime import date, timedelta
+from uuid import uuid4
 
 from django import forms
 from django.conf import settings
@@ -10,13 +11,106 @@ from django.db import models
 from django.utils import timezone
 
 from liquidaciones.models import cloudinary_storage
+from operaciones.storage_backends import GZWasabiStorage
 from usuarios.models import CustomUser
+
+
+class AutorizacionDocumentacionLaboral(models.Model):
+    class Modalidad(models.TextChoices):
+        ELECTRONICA = "electronica", "Electrónica"
+        PAPEL = "papel", "Papel"
+
+    trabajador = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    modalidad = models.CharField(max_length=12, choices=Modalidad.choices)
+    correo_personal = models.EmailField(blank=True)
+    texto_aceptado = models.TextField()
+    registrada_en = models.DateTimeField(auto_now_add=True)
+    respaldo_contractual = models.ForeignKey(
+        "EntregaDocumentacionLaboral", null=True, on_delete=models.PROTECT, related_name="+",
+    )
+    validada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+",
+    )
+    validada_en = models.DateTimeField(null=True, blank=True)
+
+    @property
+    def habilita_entrega_electronica(self):
+        return self.modalidad == self.Modalidad.ELECTRONICA and self.respaldo_contractual_id is not None
+
+    class Meta:
+        ordering = ("-registrada_en", "-pk")
+        indexes = [models.Index(fields=["trabajador", "-registrada_en"])]
+
+
+def ruta_ejemplar_laboral(instance, filename):
+    return f"rrhh/ejemplares/{uuid4().hex}.pdf"
+
+
+class EntregaDocumentacionLaboral(models.Model):
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente de envío"
+        ENVIANDO = "enviando", "Envío en curso o por verificar"
+        ENVIADO = "enviado", "Enviado al proveedor de correo"
+        PAPEL = "papel", "Pendiente de entrega en papel"
+        PAPEL_ENTREGADO = "papel_entregado", "Entregado en papel"
+        ERROR = "error", "Error de envío"
+
+    trabajador = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    autorizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="ejemplares_laborales_emitidos",
+    )
+    consentimiento = models.ForeignKey(
+        AutorizacionDocumentacionLaboral, null=True, on_delete=models.PROTECT,
+    )
+    origen = models.CharField(max_length=120)
+    titulo = models.CharField(max_length=200)
+    ejemplar = models.FileField(upload_to=ruta_ejemplar_laboral, storage=GZWasabiStorage(), max_length=255)
+    sha256 = models.CharField(max_length=64)
+    sha256_documento_suscrito = models.CharField(max_length=64, blank=True)
+    declaracion_firma = models.TextField(blank=True)
+    estado = models.CharField(max_length=20, choices=Estado.choices)
+    registrada_en = models.DateTimeField(auto_now_add=True)
+    enviada_en = models.DateTimeField(null=True, blank=True)
+    constancia_papel = models.TextField(blank=True)
+    entregada_papel_en = models.DateTimeField(null=True, blank=True)
+    papel_registrado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+",
+    )
+
+    class Meta:
+        ordering = ("-registrada_en", "-pk")
+        constraints = [
+            models.UniqueConstraint(fields=["origen", "trabajador", "sha256"], name="rrhh_ejemplar_laboral_unico"),
+        ]
 
 
 def ruta_contrato_trabajo(instance, filename):
     rut = instance.tecnico.identidad or f"usuario_{instance.tecnico.id}"
     rut_limpio = rut.replace('.', '').replace('-', '')
     return f"media/Contratos_trabajo/{rut_limpio}/{filename}"
+
+
+class RegistroHuellaLaboral(models.Model):
+    trabajador = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="registros_huella_laboral",
+    )
+    respaldo = models.ForeignKey(EntregaDocumentacionLaboral, on_delete=models.PROTECT)
+    registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    imagen_cifrada = models.BinaryField(editable=False)
+    sistema_captura = models.CharField(max_length=150)
+    finalidad = models.TextField()
+    destinatarios = models.CharField(max_length=300)
+    contacto_derechos = models.EmailField()
+    vence_el = models.DateField()
+    registrado_en = models.DateTimeField(auto_now_add=True)
+    revocado_en = models.DateTimeField(null=True, blank=True)
+    revocado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trabajador"], condition=models.Q(revocado_en__isnull=True),
+                                    name="rrhh_huella_activa_unica"),
+        ]
 
 
 class ContratoTrabajo(models.Model):

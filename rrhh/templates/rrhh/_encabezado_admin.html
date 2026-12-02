@@ -1,0 +1,17 @@
+{% url 'dashboard_admin:inicio_admin' as panel_admin_url %}
+<header class="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-5 py-5 text-white shadow-sm sm:px-7">
+  <div>
+    <a href="{{ volver_url|default:panel_admin_url }}" class="inline-flex text-sm font-semibold text-sky-100 hover:underline">← {{ volver_texto|default:"Volver al panel" }}</a>
+    <h1 class="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{{ titulo }}</h1>
+  </div>
+  {% if accion_url or secundaria_url %}
+    <div class="flex flex-wrap gap-2">
+      {% if secundaria_url %}
+        <a href="{{ secundaria_url }}" class="rounded-lg border border-sky-300 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10">{{ secundaria_texto }}</a>
+      {% endif %}
+      {% if accion_url %}
+        <a href="{{ accion_url }}" class="rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50">{{ accion_texto }}</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</header>

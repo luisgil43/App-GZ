@@ -21,6 +21,7 @@ from planificacion.services.asignacion_mensual_importer import (
     leer_excel_asignacion)
 from planificacion.services.completar_semana_anterior import \
     obtener_batches_completables
+from planificacion.services.liberacion_semanal import liberar_sitios_de_semanas_vencidas
 from planificacion.services.mover_semana import \
     asignar_o_mover_sitio_planificado_a_semana
 from usuarios.decoradores import rol_requerido
@@ -147,6 +148,9 @@ def lista_asignacion_mensual(
     planificacion = get_object_or_404(
         PlanificacionMensual,
         pk=pk,
+    )
+    liberar_sitios_de_semanas_vencidas(
+        SitioPlanificado.objects.filter(planificacion=planificacion, activo_en_mes=True).values("sitio_id"),
     )
 
     # ========================================================

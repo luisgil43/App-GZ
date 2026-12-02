@@ -2,12 +2,9 @@
 {% load widget_tweaks %}
 
 {% block dashboard_content %}
-<div class="max-w-5xl mx-auto bg-white p-6 rounded-xl shadow">
-  <h2 class="text-xl font-bold text-gray-800 mb-4">
-    Carga Masiva de Liquidaciones
-  </h2>
-
-  {# 🔴 BLOQUE PARA MOSTRAR ERRORES DEL FORMULARIO #}
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'liquidaciones:admin_lista' as lista_url %}
+  {% include "rrhh/_encabezado_trabajador.html" with titulo="Carga masiva de liquidaciones" accion_url=lista_url accion_texto="← Liquidaciones" %}
   {% if form.errors %}
     <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
       <p class="font-semibold mb-1">Hay errores en el formulario:</p>
@@ -25,21 +22,14 @@
   {% endif %}
 
   <!-- FORMULARIO PRINCIPAL (solo archivos, el sistema detecta mes/año) -->
-  <form method="post" enctype="multipart/form-data" class="space-y-4">
+  <form method="post" enctype="multipart/form-data" class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
     {% csrf_token %}
 
     <div>
-      <label class="block text-sm font-semibold text-gray-700">
+      <label for="id_archivos" class="mb-2 block text-sm font-semibold text-slate-800">
         Archivos PDF (puede ser uno con todas las liquidaciones)
       </label>
-      <input
-  type="file"
-  name="archivos"
-  id="id_archivos"
-  multiple
-  accept="application/pdf"
-  class="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:font-semibold file:bg-green-50 file:text-green-700 hover:file:bg-green-100"
-/>
+      {% include "liquidaciones/_selector_pdf.html" with texto_boton="Adjuntar archivos PDF" only %}
       <p class="mt-1 text-xs text-gray-500">
         Puedes subir un único PDF con todas las liquidaciones o varios PDFs.
         El sistema detectará automáticamente el mes y el año desde cada página,
@@ -47,15 +37,10 @@
       </p>
     </div>
 
-    <div class="flex items-center justify-between mt-4">
-      <a href="{% url 'liquidaciones:admin_lista' %}"
-         class="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-gray-800">
-        ← Volver
-      </a>
-
+    <div class="flex justify-end border-t border-slate-200 pt-4">
       <button type="submit"
-              class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm shadow">
-        📤 Subir Liquidaciones (Preview)
+              class="rounded-lg bg-sky-800 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-900">
+        Revisar carga
       </button>
     </div>
   </form>
@@ -242,5 +227,5 @@
       {% endif %}
     </div>
   {% endif %}
-</div>
+</main>
 {% endblock %}

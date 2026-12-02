@@ -1,0 +1,30 @@
+<style>
+  .tabla-rrhh th { color: #334155; }
+  .tabla-rrhh tbody tr:hover { background: #f8fafc; }
+  @media (max-width: 767px) {
+    .tabla-rrhh { display: block; min-width: 0; white-space: normal; }
+    .tabla-rrhh thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .tabla-rrhh tbody, .tabla-rrhh tbody tr { display: block; }
+    .tabla-rrhh tbody tr { padding: 0.625rem 1rem; }
+    .tabla-rrhh td {
+      display: block;
+      padding: 0.375rem 0;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .tabla-rrhh td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      color: #475569;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .tabla-rrhh td[colspan] { padding: 1.25rem 0; text-align: center; }
+  }
+</style>

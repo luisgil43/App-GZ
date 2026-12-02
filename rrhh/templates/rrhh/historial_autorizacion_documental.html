@@ -1,0 +1,58 @@
+{% extends "dashboard_admin/base.html" %}
+{% block dashboard_content %}
+<main class="mx-auto max-w-4xl space-y-4 px-4 py-6">
+  {% url 'rrhh:listar_firmas' as firmas_url %}
+  {% url 'rrhh:contratos_trabajo' as contratos_url %}
+  {% include "rrhh/_encabezado_admin.html" with titulo="Historial de autorización documental" volver_url=firmas_url volver_texto="Volver a firmas" secundaria_url=contratos_url secundaria_texto="Contratos de trabajo" %}
+  <p class="font-semibold">{{ trabajador.get_full_name|default:trabajador.username }}</p>
+  {% if pendiente_respaldo %}
+    <section class="space-y-3 rounded-xl border bg-white p-4">
+      <h2 class="font-semibold">Validar respaldo contractual</h2>
+      {% if respaldos %}
+        <form method="post" class="space-y-3">
+          {% csrf_token %}
+          <label class="block text-sm font-semibold" for="id_respaldo">Ejemplar del contrato o anexo firmado</label>
+          <select id="id_respaldo" name="respaldo" required class="w-full rounded-lg border p-2">
+            <option value="">Selecciona el ejemplar</option>
+            {% for respaldo in respaldos %}
+              <option value="{{ respaldo.pk }}">{{ respaldo.titulo }} · {{ respaldo.registrada_en|date:"d/m/Y H:i" }} · Registro {{ respaldo.pk }}</option>
+            {% endfor %}
+          </select>
+          <label class="flex gap-2 text-sm">
+            <input type="checkbox" name="confirmo_clausula" required>
+            <span>Verifiqué que el contrato o anexo firmado contiene la autorización expresa para confeccionar, procesar, firmar y entregar documentación laboral por medios electrónicos.</span>
+          </label>
+          <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Validar autorización</button>
+        </form>
+      {% else %}
+        <p class="text-sm text-slate-700">Primero registra el ejemplar final del contrato o anexo que contiene la autorización.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+  <section class="rounded-xl border bg-white px-4">
+    <h2 class="pt-4 font-semibold">Documentación electrónica</h2>
+    {% include "rrhh/_eventos_autorizacion_documental.html" %}
+  </section>
+  {% if mostrar_huella %}
+    <section class="rounded-xl border bg-white px-4 py-4">
+      <h2 class="font-semibold">Uso de huella en liquidaciones</h2>
+      <ul class="mt-2 divide-y divide-slate-200">
+        {% for registro in registros_huella %}
+          <li class="space-y-1 py-3">
+            <p class="text-sm text-slate-700">
+              Registrada el {{ registro.registrado_en|date:"d/m/Y H:i" }}
+              por {{ registro.registrado_por.get_full_name|default:registro.registrado_por.username }}
+              {% if registro.revocado_en %} · Revocada el {{ registro.revocado_en|date:"d/m/Y H:i" }}
+              {% else %} · Fecha límite {{ registro.vence_el|date:"d/m/Y" }}{% endif %}
+            </p>
+            <a href="{% url 'rrhh:descargar_ejemplar_laboral' registro.respaldo_id %}"
+               class="text-sm font-semibold text-sky-800 hover:underline">Descargar autorización firmada de huella</a>
+          </li>
+        {% empty %}
+          <li class="py-3 text-sm text-slate-500">Aún no hay una autorización de huella asociada.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+</main>
+{% endblock %}

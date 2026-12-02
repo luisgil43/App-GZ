@@ -1,0 +1,95 @@
+{% extends "dashboard_admin/base.html" %}
+{% block dashboard_content %}
+<main class="mx-auto max-w-4xl space-y-5 px-4 py-6">
+  <header class="rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 p-5 text-white shadow-sm sm:p-6">
+    <a class="mb-3 inline-flex text-sm font-semibold text-sky-100 hover:underline" href="{{ volver_url }}">← Volver</a>
+    <h1 class="text-2xl font-bold">Entrega de documento laboral</h1>
+    <p class="mt-1 text-sm text-slate-200">{{ trabajador.get_full_name }} · {{ titulo }}</p>
+  </header>
+  {% if ejemplar_actual %}
+    <section class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-semibold text-slate-900">Ejemplar actual registrado</h2>
+        <span class="rounded-full bg-sky-100 px-3 py-1 text-sm font-semibold text-sky-900">{{ ejemplar_actual.get_estado_display }}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <a href="{% url 'rrhh:descargar_ejemplar_laboral' ejemplar_actual.pk %}"
+           class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-100">Descargar copia</a>
+        {% if correo_reenvio %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="entrega_id" value="{{ ejemplar_actual.pk }}">
+            <button name="accion" value="reenviar" class="rounded-lg bg-sky-800 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-900">Reenviar copia por correo</button>
+          </form>
+          <p class="break-all text-sm text-slate-600">{{ correo_reenvio }}</p>
+        {% endif %}
+      </div>
+      {% if ejemplar_actual.estado == "enviado" and not correo_reenvio %}
+        <p class="text-sm text-slate-600">El reenvío requiere que siga vigente la autorización asociada al envío original.</p>
+      {% endif %}
+      {% if ultimo_reenvio %}
+        <p class="text-sm text-slate-600">Último reenvío · {{ ultimo_reenvio.action_time|date:"d/m/Y H:i" }} · {{ ultimo_reenvio.user.get_full_name|default:ultimo_reenvio.user.username }}</p>
+      {% endif %}
+    </section>
+  {% elif puede_emitir %}
+  <section class="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-800" aria-labelledby="modalidades-entrega">
+    <h2 id="modalidades-entrega" class="mb-2 font-semibold">Cómo se entrega el ejemplar</h2>
+    <p><strong>Por correo personal.</strong> Si la autorización electrónica está validada, la plataforma envía el PDF final al correo personal verificado del trabajador.</p>
+    <p class="mt-1"><strong>En papel.</strong> Si el historial indica «Pendiente de entrega en papel», descarga e imprime el ejemplar registrado y entrega la copia física al trabajador.</p>
+  </section>
+  {% endif %}
+  {% if puede_emitir %}
+    <form method="post" class="space-y-3 rounded-xl border bg-white p-4">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="emitir">
+      <a href="{{ pdf_url }}" target="_blank" rel="noopener" class="block font-semibold text-sky-800 hover:underline">Revisar PDF que se entregará</a>
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="confirmacion" required class="mt-1">
+        <span>{{ confirmacion }}</span>
+      </label>
+      <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Registrar y entregar ejemplar</button>
+    </form>
+  {% endif %}
+  <section class="space-y-3">
+    <h2 class="font-semibold">Historial de entregas</h2>
+    {% for entrega in entregas %}
+      <article class="space-y-2 rounded-xl border bg-white p-4">
+        <p class="font-semibold">{{ entrega.get_estado_display }} · {{ entrega.registrada_en|date:"d/m/Y H:i" }}</p>
+        {% if entrega.enviada_en %}<p class="text-sm">Enviado el {{ entrega.enviada_en|date:"d/m/Y H:i" }} a {{ entrega.consentimiento.correo_personal }}</p>{% endif %}
+        {% if entrega.entregada_papel_en %}<p class="text-sm">Entrega en papel registrada el {{ entrega.entregada_papel_en|date:"d/m/Y H:i" }}.</p><p class="whitespace-pre-wrap text-sm">{{ entrega.constancia_papel }}</p>{% endif %}
+        <a href="{% url 'rrhh:descargar_ejemplar_laboral' entrega.pk %}" class="inline-block font-semibold text-sky-800 hover:underline">Descargar ejemplar registrado</a>
+        {% if entrega.declaracion_firma %}
+          <details class="text-sm text-slate-700">
+            <summary class="cursor-pointer font-semibold">Evidencia de firma</summary>
+            <p class="mt-1">{{ entrega.declaracion_firma }}</p>
+            <p class="mt-1 break-all">Huella del documento revisado {{ entrega.sha256_documento_suscrito }}</p>
+            <p class="mt-1 break-all">Huella del ejemplar final {{ entrega.sha256 }}</p>
+          </details>
+        {% endif %}
+        {% if entrega.estado == "error" or entrega.estado == "pendiente" %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="entrega_id" value="{{ entrega.pk }}">
+            <button name="accion" value="reintentar" class="rounded-lg border px-3 py-2 font-semibold">Reintentar envío</button>
+          </form>
+        {% elif entrega.estado == "papel" %}
+          <form method="post" class="space-y-2">
+            {% csrf_token %}
+            <input type="hidden" name="entrega_id" value="{{ entrega.pk }}">
+            <label class="block text-sm font-semibold" for="constancia-{{ entrega.pk }}">Constancia de entrega en papel</label>
+            <div id="guia-constancia-{{ entrega.pk }}" class="space-y-1 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+              <p>Anota la fecha efectiva, el lugar o medio de entrega, el documento entregado, quién lo recibió y la referencia del comprobante de recepción si existe.</p>
+              <p><strong>Ejemplo.</strong> El 01/12/2026 entregué en oficina una copia impresa del anexo de contrato a la trabajadora, quien firmó el acuse de recibo archivado en RR. HH. con folio 015.</p>
+              <p>Registra la constancia una vez entregada la copia. Si hubo un intento de entrega sin recepción, deja el ejemplar pendiente.</p>
+            </div>
+            <textarea id="constancia-{{ entrega.pk }}" name="constancia" aria-describedby="guia-constancia-{{ entrega.pk }}" required maxlength="2000" rows="3" class="w-full rounded-lg border border-slate-400 p-2"></textarea>
+            <button name="accion" value="papel" class="rounded-lg border px-3 py-2 font-semibold">Registrar entrega en papel</button>
+          </form>
+        {% endif %}
+      </article>
+    {% empty %}
+      <p class="text-sm text-slate-600">Aún no se ha registrado un ejemplar final.</p>
+    {% endfor %}
+  </section>
+</main>
+{% endblock %}

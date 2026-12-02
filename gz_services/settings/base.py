@@ -295,6 +295,11 @@ AWS_S3_TRANSFER_CONFIG = TransferConfig(
 # ALERTAS CONTRATOS RRHH
 # =========================
 CONTRATOS_CRON_TOKEN = os.environ.get("CONTRATOS_CRON_TOKEN", "")
+RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA = (
+    os.environ.get("RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA", "true").lower() == "true"
+)
+RRHH_REGISTRO_HUELLA_HABILITADO = os.environ.get("RRHH_REGISTRO_HUELLA_HABILITADO", "").lower() == "true"
+RRHH_HUELLA_CLAVE = os.environ.get("RRHH_HUELLA_CLAVE", "")
 
 # Coma-separados, por ahora solo para contratos
 # Ej: "rrhh@tuempresa.cl,pm@tuempresa.cl,contador@tuempresa.cl"

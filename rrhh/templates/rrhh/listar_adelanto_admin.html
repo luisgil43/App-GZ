@@ -1,8 +1,9 @@
 {% extends 'dashboard_admin/base.html' %}
 {% load formatos %}
 {% block dashboard_content %}
-<div class="max-w-7xl mx-auto p-4">
-  <h1 class="text-2xl font-bold mb-6">Solicitudes de Adelanto de Sueldo</h1>
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% include "rrhh/_encabezado_admin.html" with titulo="Adelantos de sueldo" %}
+  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 
   <form method="get" class="flex flex-wrap gap-4 mb-6">
     <input type="text" name="busqueda" placeholder="Buscar por nombre o identidad"
@@ -146,6 +147,7 @@
     </table>
   </div>
 </div>
+</main>
 
 <script>
   function mostrarModal(id) {

@@ -15,6 +15,7 @@ from django.views.decorators.http import require_http_methods
 from bot_gz.services_clima import procesar_alertas_clima_diarias
 from flota.views_cron import cron_flota_mantenciones
 from prevencion.views_cron import cron_prevencion_documentos
+from rrhh.entrega_documental import procesar_liquidaciones_pendientes
 from rrhh.views_alerta import cron_contratos_por_vencer
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,14 @@ def cron_diario_general(request):
             "/rrhh/cron/contratos/",
             rrhh_params,
         )
+        if request.method == "GET" and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA:
+            try:
+                resultados["liquidaciones_pendientes"] = {
+                    "revisadas": procesar_liquidaciones_pendientes(),
+                }
+            except Exception:
+                logger.exception("CRON general: no se pudieron procesar liquidaciones pendientes")
+                resultados["liquidaciones_pendientes"] = {"status": "error"}
 
         # =========================
         # Flota

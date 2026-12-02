@@ -1,0 +1,97 @@
+<main class="mx-auto max-w-3xl space-y-5 px-4 py-6">
+  {% include "rrhh/_encabezado_registro_firmas.html" with titulo="Registro de firma gráfica" subtitulo=tecnico.get_full_name|default:tecnico.username volver_url=volver_firmas_url accion_url=huella_url accion_texto="Gestionar huella" %}
+
+  <section class="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <div>
+      <h2 class="font-semibold text-slate-900">Dibujar firma</h2>
+      <p class="mt-1 text-sm text-slate-600" id="firma-ayuda">Traza la firma en el recuadro con el dedo o el ratón.</p>
+    </div>
+    <div class="overflow-hidden rounded-lg border border-slate-300 bg-slate-50">
+      <canvas id="canvas" class="block h-[150px] w-full touch-none" aria-label="Recuadro para dibujar la firma" aria-describedby="firma-ayuda"></canvas>
+    </div>
+    <form method="post" id="firmaForm" action="?next={{ request.GET.next|urlencode }}">
+      {% csrf_token %}
+      <input type="hidden" name="firma_digital" id="firmaInput">
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" onclick="guardarFirma()" class="rounded-lg bg-sky-800 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-900">Guardar firma</button>
+        <button type="button" onclick="limpiarFirma()" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Limpiar</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <h2 class="font-semibold text-slate-900">Firma registrada</h2>
+    {% if tecnico.firma_digital and tecnico.firma_digital.url %}
+      <img src="{{ tecnico.firma_digital.url }}" alt="Firma gráfica registrada" class="max-h-24 max-w-full rounded-lg border border-slate-200 bg-white p-2">
+      <form method="post">
+        {% csrf_token %}
+        <button type="submit" name="eliminar_firma" class="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Eliminar firma</button>
+      </form>
+    {% else %}
+      <p class="text-sm text-slate-600">El trabajador aún no tiene una firma registrada.</p>
+    {% endif %}
+  </section>
+</main>
+
+<!-- Script -->
+<script>
+  const canvas = document.getElementById('canvas');
+  const firmaInput = document.getElementById('firmaInput');
+  const ctx = canvas.getContext('2d');
+  let dibujando = false;
+
+  function ajustarCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = 150;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+  }
+
+  window.addEventListener('resize', ajustarCanvas);
+  window.addEventListener('load', ajustarCanvas);
+
+  canvas.addEventListener('mousedown', e => {
+    dibujando = true;
+    ctx.beginPath();
+    ctx.moveTo(e.offsetX, e.offsetY);
+  });
+
+  canvas.addEventListener('mousemove', e => {
+    if (dibujando) {
+      ctx.lineTo(e.offsetX, e.offsetY);
+      ctx.stroke();
+    }
+  });
+
+  canvas.addEventListener('mouseup', () => dibujando = false);
+  canvas.addEventListener('mouseleave', () => dibujando = false);
+
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.beginPath();
+    ctx.moveTo(touch.clientX - rect.left, touch.clientY - rect.top);
+    dibujando = true;
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (!dibujando) return;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.lineTo(touch.clientX - rect.left, touch.clientY - rect.top);
+    ctx.stroke();
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', () => dibujando = false);
+
+  function limpiarFirma() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function guardarFirma() {
+    firmaInput.value = canvas.toDataURL('image/png');
+  }
+</script>

@@ -1,19 +1,17 @@
 {% extends "dashboard_admin/base.html" %}
 
 {% block dashboard_content %}
-<div class="p-4 sm:p-6">
-  <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-6 gap-2">
-    <h1 class="text-2xl sm:text-3xl font-bold text-gray-800">Listado de firmas digitales</h1>
-  </div>
+<main class="mx-auto max-w-7xl space-y-5 px-4 py-6">
+  {% include "rrhh/_encabezado_admin.html" with titulo="Firmas y huellas" %}
 
- 
-  <div class="overflow-x-auto bg-white rounded-xl shadow">
+  <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
     <table class="min-w-full divide-y divide-gray-200 text-sm">
-      <thead class="bg-gray-100 text-left">
+      <thead class="bg-slate-50 text-left">
         <tr>
           <th class="px-4 py-3 font-semibold text-gray-700">Nombre</th>
           <th class="px-4 py-3 font-semibold text-gray-700">Identidad</th>
           <th class="px-4 py-3 font-semibold text-gray-700">Firma actual</th>
+          {% if puede_gestionar %}<th class="px-4 py-3 font-semibold text-gray-700">Autorizaciones</th>{% endif %}
           <th class="px-4 py-3 font-semibold text-gray-700">Acciones</th>
         </tr>
       </thead>
@@ -30,28 +28,63 @@
               <span class="text-gray-400 italic">No registrada</span>
             {% endif %}
           </td>
-          <td class="px-4 py-3 flex gap-2 flex-wrap">
+          {% if puede_gestionar %}
+            <td class="space-y-1.5 px-4 py-3">
+              {% if autorizacion_documental_habilitada %}
+                {% if usuario.respaldo_documental_id and usuario.respaldo_documental_id == usuario.respaldo_huella_id %}
+                  <a href="{% url 'rrhh:descargar_ejemplar_laboral' usuario.respaldo_documental_id %}"
+                     class="block text-xs font-semibold text-sky-800 hover:underline">Descargar anexo firmado · Documentación electrónica y huella</a>
+                {% elif usuario.respaldo_documental_id %}
+                  <a href="{% url 'rrhh:descargar_ejemplar_laboral' usuario.respaldo_documental_id %}"
+                     class="block text-xs font-semibold text-sky-800 hover:underline">Descargar autorización documental firmada</a>
+                {% elif usuario.modalidad_documental == "papel" %}
+                  <span class="block text-xs text-slate-600">Entrega en papel</span>
+                {% elif usuario.modalidad_documental == "electronica" %}
+                  <span class="block text-xs text-amber-800">Pendiente de validar respaldo</span>
+                {% else %}
+                  <span class="block text-xs text-slate-600">Sin autorización registrada</span>
+                {% endif %}
+                {% if usuario.respaldo_huella_id and usuario.respaldo_huella_id != usuario.respaldo_documental_id %}
+                  <a href="{% url 'rrhh:descargar_ejemplar_laboral' usuario.respaldo_huella_id %}"
+                     class="block text-xs font-semibold text-sky-800 hover:underline">Descargar autorización de huella firmada</a>
+                {% endif %}
+                <a href="{% url 'rrhh:historial_autorizacion_documental' usuario.pk %}"
+                   class="inline-flex rounded border border-slate-200 px-3 py-1 font-semibold text-slate-700 hover:bg-slate-50">
+                  📄 Ver historial de autorizaciones
+                </a>
+              {% else %}
+                <span class="text-xs text-slate-500">Consulta pendiente de activar</span>
+              {% endif %}
+            </td>
+          {% endif %}
+          <td class="px-4 py-3"><div class="flex flex-wrap gap-2">
             {% if usuario.firma_digital and usuario.firma_digital.url %}
               <form method="POST" action="{% url 'rrhh:eliminar_firma' usuario.id %}">
                 {% csrf_token %}
-                <button type="submit" class="bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700 text-sm">
+                <button type="submit" class="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50">
                   Eliminar firma
                 </button>
               </form>
             {% else %}
-              <a href="{% url 'rrhh:registrar_firma_admin' usuario.id %}" class="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700 text-sm">
+              <a href="{% url 'rrhh:registrar_firma_admin' usuario.id %}" class="rounded-lg bg-sky-800 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-900">
                 Registrar firma
               </a>
             {% endif %}
-          </td>
+            {% if puede_gestionar %}
+              <a href="{% url 'rrhh:registrar_huella' usuario.pk %}"
+                 class="rounded border border-sky-200 bg-sky-50 px-3 py-1 font-semibold text-sky-800 hover:bg-sky-100">
+                {% if usuario.tiene_huella %}Gestionar huella{% else %}Registrar huella{% endif %}
+              </a>
+            {% endif %}
+          </div></td>
         </tr>
         {% empty %}
         <tr>
-          <td colspan="4" class="px-4 py-6 text-center text-gray-500">No hay usuarios registrados.</td>
+          <td colspan="{% if puede_gestionar %}5{% else %}4{% endif %}" class="px-4 py-6 text-center text-gray-500">No hay usuarios registrados.</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</main>
 {% endblock %}

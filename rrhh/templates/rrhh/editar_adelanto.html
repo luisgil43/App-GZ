@@ -3,11 +3,10 @@
 {% load widget_tweaks %}
 
 {% block dashboard_content %}
-<div class="max-w-2xl mx-auto bg-white p-6 rounded-2xl shadow-md">
-  <h2 class="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-    <i class="lucide lucide-edit mr-2 text-yellow-500"></i>
-    Editar Solicitud de Adelanto
-  </h2>
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'rrhh:listar_adelanto_admin' as volver_url %}
+  {% include "rrhh/_encabezado_admin.html" with titulo="Editar adelanto de sueldo" volver_url=volver_url volver_texto="Volver al listado" %}
+  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 
   {% if messages %}
     {% for message in messages %}
@@ -52,4 +51,5 @@
     </div>
   </form>
 </div>
+</main>
 {% endblock %}

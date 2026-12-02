@@ -1,0 +1,109 @@
+{% extends "dashboard/base.html" %}
+{% block content %}
+<style>
+  .campo-autorizacion input {
+    display: block;
+    width: 100%;
+    max-width: 28rem;
+    min-height: 2.75rem;
+    border: 1px solid #94a3b8;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: #fff;
+    color: #0f172a;
+    font-size: 1rem;
+  }
+
+  .campo-autorizacion input:focus {
+    border-color: #0369a1;
+    outline: 2px solid #0369a1;
+    outline-offset: 2px;
+  }
+</style>
+<main class="mx-auto max-w-4xl space-y-5 px-4 py-6">
+  <header class="rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-5 py-5 text-white shadow-sm sm:px-7">
+    <a class="inline-flex text-sm font-medium text-sky-100 hover:underline" href="{% url 'rrhh:mis_contratos' %}">← Mis documentos laborales</a>
+    <h1 class="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">Mis autorizaciones</h1>
+    <p class="mt-1 text-sm text-slate-200">Entrega de documentación laboral</p>
+  </header>
+  {% if deshabilitada %}
+    <p class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+      La autorización para la entrega electrónica está deshabilitada en este entorno.
+    </p>
+  {% else %}
+  <section class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h2 class="text-sm font-semibold text-slate-600">Modalidad registrada</h2>
+        <p class="mt-1 text-lg font-bold text-slate-900">{{ vigente.get_modalidad_display|default:"Sin modalidad registrada" }}</p>
+        {% if vigente.correo_personal %}<p class="mt-1 break-all text-sm text-slate-600">Correo verificado · {{ vigente.correo_personal }}</p>{% endif %}
+      </div>
+      {% if vigente.habilita_entrega_electronica %}
+        <span class="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-900">Entrega electrónica habilitada</span>
+      {% elif vigente.modalidad == "electronica" %}
+        <span class="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900">Pendiente de revisión por RR. HH.</span>
+      {% endif %}
+    </div>
+    {% if vigente.modalidad == "electronica" and not vigente.habilita_entrega_electronica %}
+      <p class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        Tu autorización ya quedó registrada. Para habilitar la entrega electrónica, RR. HH. debe revisar y vincular el contrato o anexo firmado que contiene la cláusula de autorización. Si el respaldo ya fue entregado, no necesitas verificar tu correo otra vez.
+      </p>
+    {% endif %}
+  </section>
+
+  <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <h2 class="font-semibold">{% if vigente.modalidad == "electronica" %}Cambiar correo personal{% else %}Autorizar entrega electrónica{% endif %}</h2>
+    {% if pendiente %}
+      <p>Enviamos un código a <strong>{{ pendiente.correo }}</strong>.</p>
+      <p>{{ texto_autorizacion }}</p>
+      <form method="post" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="autorizar">
+        <div class="campo-autorizacion space-y-1">
+          {{ autorizar_form.codigo.label_tag }}
+          {{ autorizar_form.codigo }}
+          {{ autorizar_form.codigo.errors }}
+        </div>
+        <div>
+          {{ autorizar_form.autorizo }}
+          {{ autorizar_form.autorizo.label_tag }}
+          {{ autorizar_form.autorizo.errors }}
+        </div>
+        {{ autorizar_form.non_field_errors }}
+        <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Registrar autorización</button>
+      </form>
+      <details class="border-t border-slate-200 pt-3" {% if correo_form.errors %}open{% endif %}>
+        <summary class="cursor-pointer text-sm font-semibold text-sky-800">Cambiar correo o solicitar otro código</summary>
+    {% endif %}
+    <form method="post" class="space-y-3{% if pendiente %} mt-3{% endif %}">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="enviar_codigo">
+      <div class="campo-autorizacion space-y-1">
+        {{ correo_form.correo_personal.label_tag }}
+        {{ correo_form.correo_personal }}
+        {{ correo_form.correo_personal.errors }}
+      </div>
+      {{ correo_form.non_field_errors }}
+      <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white hover:bg-sky-900">Enviar código al correo personal</button>
+    </form>
+    {% if pendiente %}</details>{% endif %}
+  </section>
+
+  {% if vigente.modalidad != "papel" %}
+  <form method="post" class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    {% csrf_token %}
+    <h2 class="font-semibold">Entrega en papel</h2>
+    <input type="hidden" name="accion" value="papel">
+    <button class="rounded-lg border border-slate-300 px-4 py-2 font-semibold">Elegir entrega en papel</button>
+  </form>
+  {% endif %}
+
+  {% if vigente %}
+    <details class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <summary class="cursor-pointer font-semibold">Mi historial de autorizaciones</summary>
+      {% include "rrhh/_eventos_autorizacion_documental.html" %}
+    </details>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

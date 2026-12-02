@@ -15,6 +15,7 @@ import cloudinary.uploader
 import openpyxl
 # from rrhh.utils import agregar_firma_trabajador_a_ficha
 import requests
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
@@ -24,7 +25,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Q, Subquery, Sum
+from django.db.models import Exists, OuterRef, Q, Subquery, Sum
 from django.http import (FileResponse, Http404, HttpResponse,
                          HttpResponseForbidden)
 from django.shortcuts import get_object_or_404, redirect, render
@@ -41,7 +42,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-from rrhh.forms import (AprobacionAdelantoForm, CronogramaPagoForm,
+from rrhh.forms import (AprobacionAdelantoForm,
                         SolicitudAdelantoAdminForm)
 from rrhh.models import (CronogramaPago, DiasVacacionesTomadosManualmente,
                          Feriado, FichaIngreso, SolicitudAdelanto,
@@ -55,13 +56,14 @@ from usuarios.decoradores import rol_requerido
 from usuarios.models import CustomUser  # Asegúrate de importar esto
 from usuarios.utils import crear_notificacion
 
-from .forms import (ContratoTrabajoForm, CronogramaPagoForm,
+from .forms import (ContratoTrabajoForm,
                     DocumentoTrabajadorForm, FichaIngresoForm, FirmaForm,
                     ReemplazoDocumentoForm, RevisionVacacionesForm,
                     SolicitudAdelantoForm, SolicitudVacacionesForm,
                     TipoDocumentoForm, TipoDocumentoLaboralForm)
-from .models import (ContratoTrabajo, CronogramaPago, CustomUser,
-                     DocumentoTrabajador, TipoDocumento, TipoDocumentoLaboral)
+from .models import (AutorizacionDocumentacionLaboral, ContratoTrabajo, CronogramaPago, CustomUser,
+                     DocumentoTrabajador, EntregaDocumentacionLaboral, RegistroHuellaLaboral,
+                     TipoDocumento, TipoDocumentoLaboral)
 from .utils import (calcular_estado_documento, contar_dias_habiles,
                     generar_pdf_solicitud_adelanto)
 
@@ -343,6 +345,7 @@ def listar_contratos_admin(request):
         "cantidad": str(cantidad_int),
         "filtros": filtros,
         "STATUS_CHOICES": STATUS_CHOICES,
+        "autorizacion_documental_habilitada": settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
     })
 
 
@@ -449,6 +452,9 @@ def listar_contratos_usuario(request):
             "documentos": documentos,
             "documento_principal": documento_principal,
             "cantidad_documentos": len(documentos),
+            "autorizacion_documental_habilitada": settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
+            "ejemplares_entregados": EntregaDocumentacionLaboral.objects.filter(trabajador=usuario)
+            if settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA else (),
         },
     )
 
@@ -2333,7 +2339,24 @@ def eliminar_tipo_documento(request, pk):
 @rol_requerido('admin', 'pm', 'rrhh', 'facturacion')
 def listar_firmas(request):
     usuarios = CustomUser.objects.all()
-    return render(request, 'rrhh/listar_firmas.html', {'usuarios': usuarios})
+    puede_gestionar = request.user.es_admin_general or request.user.es_rrhh
+    if puede_gestionar and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA:
+        autorizacion = AutorizacionDocumentacionLaboral.objects.filter(trabajador_id=OuterRef("pk"))
+        usuarios = usuarios.annotate(
+            modalidad_documental=Subquery(autorizacion.values("modalidad")[:1]),
+            respaldo_documental_id=Subquery(autorizacion.values("respaldo_contractual_id")[:1]),
+        )
+        if settings.RRHH_REGISTRO_HUELLA_HABILITADO:
+            huellas = RegistroHuellaLaboral.objects.filter(trabajador_id=OuterRef("pk"))
+            usuarios = usuarios.annotate(
+                tiene_huella=Exists(huellas.filter(revocado_en__isnull=True)),
+                respaldo_huella_id=Subquery(huellas.order_by("-registrado_en", "-pk").values("respaldo_id")[:1]),
+            )
+    return render(request, 'rrhh/listar_firmas.html', {
+        'usuarios': usuarios,
+        'puede_gestionar': puede_gestionar,
+        'autorizacion_documental_habilitada': settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
+    })
 
 
 @login_required
@@ -2409,35 +2432,25 @@ def registrar_firma_admin(request, user_id):
     # 👇 ESTA LÍNEA ES CLAVE PARA EVITAR TU ERROR
     return render(request, 'liquidaciones/registrar_firma.html', {
         'tecnico': usuario,
-        'base_template': 'dashboard_admin/base.html'  # asegúrate que siempre se pase
+        'base_template': 'dashboard_admin/base.html',
+        'volver_firmas_url': reverse('rrhh:listar_firmas'),
+        'huella_url': reverse('rrhh:registrar_huella', args=[usuario.pk])
+        if request.user.es_admin_general or request.user.es_rrhh else '',
     })
 
 
 @staff_member_required
 @rol_requerido('rrhh', 'admin', 'pm')
 def editar_cronograma_pago(request, usuario_id):
-    usuario = get_object_or_404(CustomUser, id=usuario_id)
-    cronograma, _ = CronogramaPago.objects.get_or_create(usuario=usuario)
-
-    if request.method == 'POST':
-        form = CronogramaPagoForm(request.POST, instance=cronograma)
-        if form.is_valid():
-            form.save()
-            # Ajusta esta URL si es necesario
-            return redirect('dashboard_admin:listar_usuarios')
-    else:
-        form = CronogramaPagoForm(instance=cronograma)
-
-    return render(request, 'rrhh/editar_cronograma_pago.html', {
-        'form': form,
-        'usuario': usuario
-    })
+    return redirect('rrhh:cronograma_pago_admin')
 
 
 @login_required(login_url='usuarios:login')
 @rol_requerido('usuario')
 def ver_cronograma_pago(request):
     cronograma = CronogramaPago.objects.first()
+    if cronograma is None:
+        return render(request, "rrhh/ver_cronograma_pago.html")
 
     cronograma_mensual = []
     meses = [
@@ -2474,7 +2487,7 @@ def ver_cronograma_pago(request):
 @staff_member_required
 @rol_requerido('admin', 'rrhh', 'pm')
 def cronograma_pago_admin(request):
-    cronograma, _ = CronogramaPago.objects.get_or_create(id=1)
+    cronograma = CronogramaPago.objects.filter(pk=1).first() or CronogramaPago(pk=1)
     meses = [
         "enero", "febrero", "marzo", "abril", "mayo", "junio",
         "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"

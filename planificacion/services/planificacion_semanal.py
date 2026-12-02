@@ -9,6 +9,9 @@ from planificacion.modelos import (CuadrillaOperativa,
 from planificacion.models import (BatchPlanificacionSemanal,
                                   ConfiguracionSemana, SitioBatchSemanal,
                                   SitioPlanificado)
+from planificacion.services.liberacion_semanal import (
+    liberar_sitios_de_semanas_vencidas, participaciones_semanales_reservadas,
+)
 
 # ============================================================
 # ESTADOS QUE CONSIDERAMOS COMO PARTICIPACIÓN ACTIVA EN BATCH
@@ -1083,14 +1086,18 @@ def obtener_candidatos_batch(
 
         return SitioPlanificado.objects.none()
 
+    liberar_sitios_de_semanas_vencidas(
+        SitioPlanificado.objects.filter(
+            planificacion_id__in=planificacion_ids, activo_en_mes=True,
+        ).values("sitio_id"),
+    )
+
     # ========================================================
     # SITIOS FÍSICOS COMPROMETIDOS EN OTROS BATCHES
     # ========================================================
 
     sitios_fisicos_comprometidos = (
-        SitioBatchSemanal.objects.filter(
-            estado__in=ESTADOS_BATCH_ACTIVOS_SITIO,
-        )
+        participaciones_semanales_reservadas()
         .exclude(
             batch=batch,
         )
@@ -2076,6 +2083,7 @@ def obtener_resumen_planificacion_mensual(
         planificacion=planificacion,
         activo_en_mes=True,
     )
+    liberar_sitios_de_semanas_vencidas(sitios_mes.values("sitio_id"))
 
     total_mes = sitios_mes.count()
 
@@ -2107,9 +2115,7 @@ def obtener_resumen_planificacion_mensual(
     # ========================================================
 
     sitios_fisicos_comprometidos = (
-        SitioBatchSemanal.objects.filter(
-            estado__in=ESTADOS_BATCH_ACTIVOS_SITIO,
-        )
+        participaciones_semanales_reservadas()
         .values_list(
             "sitio_planificado__sitio_id",
             flat=True,

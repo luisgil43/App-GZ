@@ -26,6 +26,9 @@ from planificacion.models import (BatchPlanificacionSemanal, ContactoSitio,
                                   SitioPlanificado)
 from planificacion.services.planificacion_diaria import \
     obtener_estado_operacional_sitio
+from planificacion.services.liberacion_semanal import (
+    liberar_sitios_de_semanas_vencidas, participaciones_semanales_reservadas,
+)
 from planificacion.services.planificacion_semanal import (
     actualizar_configuracion_batch_semanal, actualizar_permiso_desde_batch,
     agregar_sitios_al_batch, cerrar_propuesta_batch,
@@ -33,7 +36,6 @@ from planificacion.services.planificacion_semanal import (
     marcar_gestion_permisos_enviada, obtener_candidatos_batch,
     obtener_resumen_batch, obtener_resumen_planificacion_mensual,
     quitar_sitio_del_batch)
-from planificacion.services.planificacion_semanal import ESTADOS_BATCH_ACTIVOS_SITIO
 from usuarios.decoradores import rol_requerido
 
 # ============================================================
@@ -230,6 +232,7 @@ def lista_planificacion_semanal(
         )
     )
 
+    resumen_mensual = obtener_resumen_planificacion_mensual(mensual)
     filas = []
 
     for batch in batches:
@@ -240,8 +243,6 @@ def lista_planificacion_semanal(
                 "resumen": obtener_resumen_batch(batch),
             }
         )
-
-    resumen_mensual = obtener_resumen_planificacion_mensual(mensual)
 
     return render(
         request,
@@ -1133,6 +1134,9 @@ def mapa_batches_mensuales(
         PlanificacionMensual,
         pk=mensual_id,
     )
+    liberar_sitios_de_semanas_vencidas(
+        SitioPlanificado.objects.filter(planificacion=mensual, activo_en_mes=True).values("sitio_id"),
+    )
 
     batches = (
         BatchPlanificacionSemanal.objects.filter(
@@ -1280,9 +1284,7 @@ def mapa_batches_mensuales(
     # ========================================================
 
     sitios_comprometidos = (
-        SitioBatchSemanal.objects.filter(
-            estado__in=ESTADOS_BATCH_ACTIVOS_SITIO,
-        )
+        participaciones_semanales_reservadas()
         .values_list(
             "sitio_planificado__sitio_id",
             flat=True,

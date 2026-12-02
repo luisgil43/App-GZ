@@ -64,3 +64,6 @@ EMAIL_BACKEND = os.environ.get(
 # ❌ IMPORTANTE: no definir aquí DEFAULT_FILE_STORAGE ni CLOUDINARY_STORAGE.
 # base.py ya activa Cloudinary automáticamente si existen estas variables:
 # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+
+# Activación para la prueba local. La clave se toma del entorno.
+RRHH_REGISTRO_HUELLA_HABILITADO = os.environ.get("RRHH_REGISTRO_HUELLA_HABILITADO", "true").lower() == "true"

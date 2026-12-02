@@ -1,10 +1,11 @@
 {% extends "dashboard_admin/base.html" %}
 
 {% block dashboard_content %}
-<div class="p-4">
-  <div class="flex flex-col md:flex-row md:justify-between md:items-center mb-4 gap-2">
-    <h2 class="text-2xl font-bold text-gray-800">Carga de Documentos</h2>
-    <div class="flex gap-2">
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% include "rrhh/_encabezado_admin.html" with titulo="Documentos de trabajadores" %}
+  <div>
+  <div class="mb-4 flex flex-wrap justify-end rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+    <div class="flex flex-wrap gap-2">
       <a href="{% url 'rrhh:subir_documento' %}" class="bg-emerald-600 hover:bg-blue-700 text-white px-4 py-2 text-sm rounded-lg">
         ➕ Subir Documento
       </a>
@@ -143,6 +144,7 @@
     </form>
   </div>
 </div>
+</main>
 
 <!-- Script para manejar modal -->
 <script>

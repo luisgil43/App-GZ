@@ -2,43 +2,100 @@
 {% load static %}
 
 {% block content %}
-<div class="max-w-2xl mx-auto bg-white p-6 rounded-xl shadow-md mt-4">
-  <h2 class="text-2xl font-bold text-gray-800 mb-4">
-    {% if solo_lectura %}
-      Tu Firma Digital
-    {% else %}
-      Crear Firma Digital
+{% if firmar_documento and tecnico.firma_digital %}
+<main class="mx-auto max-w-5xl space-y-5 px-4 py-6">
+  <header class="rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-5 py-5 text-white shadow-sm sm:px-7">
+    <a href="{% url 'liquidaciones:listar' %}" class="inline-flex text-sm font-semibold text-sky-100 hover:underline">← Mis liquidaciones</a>
+    <h1 class="mt-3 text-2xl font-bold tracking-tight">Firmar liquidación de sueldo</h1>
+    <p class="mt-1 text-sm text-slate-200">Período {{ liquidacion.mes|stringformat:"02d" }}/{{ liquidacion.año }}</p>
+  </header>
+
+  <section class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div>
+      <h2 class="font-semibold text-slate-900">Revisa tu liquidación</h2>
+      <p class="mt-1 text-sm text-slate-600">Abre el PDF y revisa el ejemplar antes de firmarlo.</p>
+    </div>
+    <a href="{% url 'liquidaciones:ver_pdf' liquidacion.pk %}" target="_blank" rel="noopener"
+       class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-100">
+      📄 Revisar mi liquidación (PDF)
+    </a>
+  </section>
+
+  <div class="grid items-start gap-5 md:grid-cols-3">
+    <form id="firma-liquidacion" method="post" class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:col-span-2">
+      {% csrf_token %}
+      <h2 class="font-semibold text-slate-900">Confirma tu firma</h2>
+      {% if documento_firma %}
+        <input type="hidden" name="documento" value="{{ documento_firma }}">
+        <label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+          <input type="checkbox" name="confirmo_firma" required class="mt-1">
+          <span>{{ texto_firma }}</span>
+        </label>
+        {% if texto_huella %}
+          <p class="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-800">
+            <strong class="mb-1 block">Huella registrada en el PDF final</strong>
+            {{ texto_huella }}
+          </p>
+        {% endif %}
+      {% endif %}
+      <button type="submit" class="w-full rounded-lg bg-sky-800 px-4 py-2.5 font-semibold text-white hover:bg-sky-900 disabled:opacity-70 sm:w-auto">
+        ✍️ Firmar liquidación
+      </button>
+      <p id="estado-firma-liquidacion" role="status" class="text-sm text-slate-600"></p>
+    </form>
+
+    {% if tecnico.firma_digital.url %}
+      <aside class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="font-semibold text-slate-900">Tu firma registrada</h2>
+        <div class="flex min-h-24 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <img src="{{ tecnico.firma_digital.url }}" alt="Vista previa de tu firma registrada" class="max-h-24 w-full object-contain">
+        </div>
+        <p class="text-sm text-slate-600">Si necesitas actualizarla, contacta a RR. HH.</p>
+      </aside>
     {% endif %}
-  </h2>
+  </div>
+</main>
+<script>
+  (() => {
+    const formulario = document.getElementById('firma-liquidacion');
+    const boton = formulario.querySelector('button[type="submit"]');
+    const estado = document.getElementById('estado-firma-liquidacion');
+    formulario.addEventListener('submit', evento => {
+      if (boton.disabled) {
+        evento.preventDefault();
+        return;
+      }
+      boton.disabled = true;
+      estado.textContent = 'Estamos preparando y guardando el PDF firmado…';
+    });
+    window.addEventListener('pageshow', () => {
+      boton.disabled = false;
+      estado.textContent = '';
+    });
+  })();
+</script>
+{% else %}
+<main class="mx-auto max-w-5xl space-y-5 px-3 py-6 sm:px-5">
+  {% if solo_lectura %}
+    {% include "rrhh/_encabezado_trabajador.html" with titulo="✍️ Mi firma registrada" %}
+  {% else %}
+    {% include "rrhh/_encabezado_trabajador.html" with titulo="✍️ Registrar mi firma" %}
+  {% endif %}
+  <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 
   {% if tecnico.firma_digital and tecnico.firma_digital.url %}
     <div class="mb-4">
-      <p class="text-gray-600 mb-1">Tu firma registrada:</p>
-      <div class="border border-gray-300 p-2 inline-block rounded bg-gray-100">
-        <img src="{{ tecnico.firma_digital.url }}" alt="Firma digital" class="max-h-24">
+      <p class="text-gray-600 mb-1">Imagen de tu firma registrada</p>
+      <div class="flex min-h-28 w-full max-w-lg items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <img src="{{ tecnico.firma_digital.url }}" alt="Vista previa de tu firma registrada" class="max-h-24 max-w-full object-contain">
       </div>
-    </div>
-  {% endif %}
-
-  {% if firmar_documento and tecnico.firma_digital %}
-    <div class="flex justify-between items-center mt-4">
-      <a href="{% url 'liquidaciones:listar' %}" class="bg-gray-200 text-gray-800 px-4 py-2 rounded hover:bg-gray-300">
-        ← Volver
-      </a>
-
-      <form method="post">
-        {% csrf_token %}
-        <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
-          ✍️ Firmar Liquidación
-        </button>
-      </form>
     </div>
   {% endif %}
 
   {% if not solo_lectura and not tecnico.firma_digital %}
     <p class="text-gray-600 mb-4">Firma dentro del recuadro y haz clic en "Guardar Firma".</p>
 
-    <canvas id="canvas" width="400" height="150" class="border border-gray-300 rounded"></canvas>
+    <canvas id="canvas" width="400" height="150" class="max-w-full touch-none rounded-xl border border-slate-300 bg-slate-50"></canvas>
     <button type="button" onclick="clearCanvas()" class="mt-2 text-blue-600 hover:underline">Limpiar</button>
 
     <form method="post" class="mt-4" id="firmaForm">
@@ -52,14 +109,15 @@
     </form>
   {% elif solo_lectura %}
     <p class="text-gray-600 italic">
-      Tu firma ya fue registrada y no puede ser modificada. Si necesitas actualizarla, contacta a Recursos Humanos.
+      Si necesitas actualizar tu firma, contacta a RR. HH.
     </p>
   {% elif tecnico.firma_digital %}
     <p class="text-gray-600 italic">
       Ya tienes una firma registrada. Si deseas reemplazarla, contacta a RRHH o al Administrador General.
     </p>
   {% endif %}
-</div>
+  </section>
+</main>
 
 <script>
   const canvas = document.getElementById('canvas');
@@ -90,10 +148,12 @@
       const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
       const y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
 
-      ctx.lineTo(x, y);
+      const canvasX = x * canvas.width / rect.width;
+      const canvasY = y * canvas.height / rect.height;
+      ctx.lineTo(canvasX, canvasY);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x, y);
+      ctx.moveTo(canvasX, canvasY);
 
       e.preventDefault();
     }
@@ -138,4 +198,5 @@
     }, { passive: false });
   }
 </script>
+{% endif %}
 {% endblock %}

@@ -1,0 +1,41 @@
+<div class="rounded-xl border border-slate-300 bg-slate-50 p-3" data-selector-pdf>
+  {% if campo %}
+    {{ campo }}
+  {% else %}
+    <input type="file" name="archivos" id="id_archivos" multiple accept="application/pdf"
+           class="block w-full text-sm text-slate-700">
+  {% endif %}
+  <div hidden data-controles-pdf>
+    <div class="flex flex-wrap items-center gap-3">
+      <button type="button" data-adjuntar-pdf
+              class="rounded-lg border border-sky-700 bg-white px-4 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-700">
+        {{ texto_boton }}
+      </button>
+      <span aria-live="polite" class="min-w-0 break-all text-sm text-slate-600" data-estado-pdf>Sin archivos seleccionados</span>
+    </div>
+  </div>
+</div>
+<script>
+  (() => {
+    const selector = document.currentScript.previousElementSibling;
+    const archivo = selector.querySelector('input[type="file"]');
+    const boton = selector.querySelector('[data-adjuntar-pdf]');
+    const estado = selector.querySelector('[data-estado-pdf]');
+    if (!archivo) return;
+
+    function actualizarArchivos() {
+      const archivos = Array.from(archivo.files);
+      estado.textContent = archivos.length
+        ? archivos.map(pdf => pdf.name).join(', ')
+        : 'Sin archivos seleccionados';
+    }
+
+    boton.addEventListener('click', () => archivo.click());
+    archivo.addEventListener('change', actualizarArchivos);
+    archivo.addEventListener('focus', () => boton.focus());
+    archivo.classList.add('sr-only');
+    archivo.tabIndex = -1;
+    selector.querySelector('[data-controles-pdf]').hidden = false;
+    actualizarArchivos();
+  })();
+</script>

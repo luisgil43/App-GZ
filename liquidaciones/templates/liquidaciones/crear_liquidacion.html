@@ -1,13 +1,11 @@
 {% extends 'dashboard_admin/base.html' %} 
 
 {% block dashboard_content %}
-<div class="p-6 bg-white rounded-2xl shadow-md max-w-3xl mx-auto">
-  <h2 class="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-    <i class="lucide lucide-file-plus text-green-600"></i>
-    Crear Nueva Liquidación
-  </h2>
-
-  <form method="post" enctype="multipart/form-data" class="space-y-6">
+<main class="mx-auto max-w-4xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'liquidaciones:admin_lista' as lista_url %}
+  {% include "rrhh/_encabezado_trabajador.html" with titulo="Crear liquidación" accion_url=lista_url accion_texto="← Liquidaciones" %}
+  <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+  <form method="post" enctype="multipart/form-data" class="space-y-5 [&_label]:mb-1 [&_label]:block [&_label]:text-sm [&_label]:font-semibold [&_input]:border [&_select]:border">
     {% csrf_token %}
     {{ form.media }}
     {{ form.non_field_errors }}
@@ -46,7 +44,8 @@
 
     <div>
       {{ form.archivo_pdf_liquidacion.label_tag }}
-      {{ form.archivo_pdf_liquidacion }}
+      {% include "liquidaciones/_selector_pdf.html" with campo=form.archivo_pdf_liquidacion texto_boton="Adjuntar PDF" only %}
+      <p class="mt-2 text-sm text-slate-600">Adjunta el PDF del trabajador para el mes y año indicados.</p>
       {% if form.archivo_pdf_liquidacion.errors %}
         <p class="mt-2 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded">
           {{ form.archivo_pdf_liquidacion.errors.0 }}
@@ -54,23 +53,17 @@
       {% endif %}
     </div>
 
-    <!-- 🔁 Botones reorganizados -->
-    <div class="pt-6 flex flex-col sm:flex-row justify-between items-center gap-4">
-      <!-- Botón Volver -->
-      <a href="{% url 'liquidaciones:admin_lista' %}"
-         class="inline-flex items-center gap-2 text-gray-700 bg-gray-100 px-4 py-2 rounded-xl hover:bg-gray-200 transition text-sm">
-        <i class="lucide lucide-arrow-left"></i> <--- Volver
-      </a>
-
+    <div class="flex justify-end border-t border-slate-200 pt-4">
       <!-- Botón Guardar -->
       <button type="submit"
-        class="bg-green-600 text-white font-medium px-6 py-2 rounded-xl shadow hover:bg-green-700 transition">
+        class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white hover:bg-sky-900">
         Guardar Liquidación
       </button>
     </div>
 
   </form>
-</div>
+  </section>
+</main>
 {% endblock %}
 
 {% block extra_scripts %}

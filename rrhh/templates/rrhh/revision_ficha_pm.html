@@ -1,8 +1,10 @@
 {% extends "dashboard_admin/base.html" %}
 
 {% block dashboard_content %}
-<div class="bg-white p-6 rounded-2xl shadow max-w-3xl mx-auto mt-6">
-  <h2 class="text-2xl font-bold text-gray-800 mb-4">Revisión de Ficha de Ingreso</h2>
+<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'rrhh:listar_fichas_ingreso_admin' as volver_url %}
+  {% include "rrhh/_encabezado_admin.html" with titulo="Revisar ficha de ingreso" volver_url=volver_url volver_texto="Volver al listado" %}
+  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 
   <embed src="{{ ficha.archivo.url }}" type="application/pdf" width="100%" height="500px" class="mb-6 rounded-lg shadow" />
 
@@ -14,9 +16,10 @@
     <button name="accion" value="rechazar" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700">
       ❌ Rechazar
     </button>
-    <a href="{% url 'rrhh:listar_fichas_ingresos_admi' %}" class="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400">
+    <a href="{% url 'rrhh:listar_fichas_ingreso_admin' %}" class="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400">
       🔙 Volver
     </a>
   </form>
 </div>
+</main>
 {% endblock %}

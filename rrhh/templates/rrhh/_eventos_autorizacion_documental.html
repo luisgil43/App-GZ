@@ -1,0 +1,23 @@
+<ul class="divide-y divide-slate-200">
+  {% for evento in historial %}
+    <li class="space-y-1 py-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-semibold text-slate-900">{{ evento.get_modalidad_display }}</span>
+        <time class="text-sm text-slate-600" datetime="{{ evento.registrada_en|date:'c' }}">{{ evento.registrada_en|date:"d/m/Y H:i:s" }}</time>
+        {% if forloop.first %}<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Vigente</span>{% endif %}
+      </div>
+      {% if evento.correo_personal %}<p class="break-words text-sm">{{ evento.correo_personal }}</p>{% endif %}
+      <p class="text-sm text-slate-700">{{ evento.texto_aceptado }}</p>
+      {% if evento.habilita_entrega_electronica %}
+        <p class="text-xs text-slate-600">Validada el {{ evento.validada_en|date:"d/m/Y H:i" }} por {{ evento.validada_por.get_full_name|default:evento.validada_por.username }}</p>
+        <a class="text-sm font-semibold text-sky-800 hover:underline"
+           href="{% url 'rrhh:descargar_ejemplar_laboral' evento.respaldo_contractual_id %}">Descargar respaldo contractual validado</a>
+      {% elif evento.modalidad == "electronica" %}
+        <p class="text-sm text-amber-800">Pendiente de validación del contrato o anexo.</p>
+      {% endif %}
+      <p class="text-xs text-slate-500">Registro {{ evento.pk }}</p>
+    </li>
+  {% empty %}
+    <li class="py-4">Aún no hay autorizaciones registradas.</li>
+  {% endfor %}
+</ul>

@@ -107,7 +107,7 @@ def construir_universo_batch(
     alterar las reglas oficiales de elegibilidad para sitios
     nuevos.
 
-    No modifica ninguna base de datos.
+    Al consultar candidatos se liberan las participaciones semanales vencidas.
     """
 
     incluir_ids = {
