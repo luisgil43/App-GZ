@@ -74,6 +74,33 @@ class CargaPlanificacionDiariaTests(TestCase):
             estado=estado,
         )
 
+    def test_aprobar_cotizacion_vincula_el_mes_nuevo_aunque_exista_una_semana_anterior(self):
+        from operaciones.views import obtener_sitio_planificado_para_servicio
+
+        anterior = self.crear_sitio("08_017", "planificado")
+        SitioBatchSemanal.objects.create(
+            batch=self.batch, sitio_planificado=anterior, estado="disponible",
+        )
+        historico = self.crear_servicio(anterior, "aprobado_supervisor")
+        diciembre = PlanificacionMensual.objects.create(anio=2026, mes=12)
+        nuevo = SitioPlanificado.objects.create(planificacion=diciembre, sitio=anterior.sitio)
+        self.assertEqual(obtener_sitio_planificado_para_servicio(
+            id_claro="08_017", mes_produccion="Diciembre 2026",
+        ), nuevo)
+
+        cotizacion = ServicioCotizado.objects.create(
+            id_claro="08_017", mes_produccion="Diciembre 2026", monto_cotizado=5,
+        )
+        admin = get_user_model().objects.create_superuser(username="admin_vinculacion")
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+        respuesta = self.client.post(reverse("operaciones:aprobar_cotizacion", args=[cotizacion.pk]))
+        self.assertEqual(respuesta.status_code, 302)
+        cotizacion.refresh_from_db()
+        historico.refresh_from_db()
+        self.assertEqual(cotizacion.estado, "aprobado_pendiente")
+        self.assertEqual(cotizacion.sitio_planificado, nuevo)
+        self.assertEqual(historico.sitio_planificado, anterior)
+
     def test_batch_libera_pendientes_cuando_termina_su_semana_asignada(self):
         actual = BatchPlanificacionSemanal.objects.create(
             planificacion=self.mensual, fecha_inicio=date(2026, 11, 30),

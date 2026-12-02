@@ -2699,10 +2699,17 @@ def accion_masiva_cotizaciones_pm(
 
             servicio.pm_aprueba = request.user
 
+            if servicio.sitio_planificado_id is None:
+                servicio.sitio_planificado = obtener_sitio_planificado_para_servicio(
+                    id_claro=servicio.id_claro,
+                    mes_produccion=servicio.mes_produccion,
+                )
+
             servicio.save(
                 update_fields=[
                     "estado",
                     "pm_aprueba",
+                    "sitio_planificado",
                 ]
             )
 
@@ -3323,6 +3330,11 @@ def aprobar_cotizacion(request, pk):
 
     cotizacion.estado = "aprobado_pendiente"
     cotizacion.pm_aprueba = request.user
+    if cotizacion.sitio_planificado_id is None:
+        cotizacion.sitio_planificado = obtener_sitio_planificado_para_servicio(
+            id_claro=cotizacion.id_claro,
+            mes_produccion=cotizacion.mes_produccion,
+        )
     cotizacion.save()
 
     du_formateado = f"DU{str(cotizacion.du).zfill(8)}"
@@ -3490,17 +3502,15 @@ def obtener_sitio_planificado_para_servicio(
     participaciones = (
         SitioBatchSemanal.objects.filter(
             sitio_planificado__sitio__id_claro=id_claro,
+            sitio_planificado__activo_en_mes=True,
         )
         .exclude(estado__in=ESTADOS_BATCH_SITIO_INACTIVOS)
+        .exclude(batch__estado="cancelado")
         .select_related("batch", "sitio_planificado")
     )
 
     candidatos_operacionales = {}
-    tiene_semana_activa = False
-
     for participacion in participaciones:
-        tiene_semana_activa = True
-
         if batch_intersecta_periodo(
             participacion.batch,
             anio=anio,
@@ -3513,18 +3523,17 @@ def obtener_sitio_planificado_para_servicio(
     if len(candidatos_operacionales) == 1:
         return next(iter(candidatos_operacionales.values()))
 
-    if tiene_semana_activa:
-        # Sin coincidencia o con varias coincidencias:
-        # no vincular arbitrariamente a otro periodo.
+    if candidatos_operacionales:
         return None
 
-    # Sin semana activa, conservar la busqueda mensual
-    # existente para sitios aun no programados semanalmente.
+    # Las participaciones de otros períodos no impiden vincular
+    # el registro mensual exacto cuando aún no tiene semana.
     candidatos = list(
         SitioPlanificado.objects.filter(
             sitio__id_claro=id_claro,
             planificacion__anio=anio,
             planificacion__mes=mes,
+            activo_en_mes=True,
         )
         .select_related(
             "sitio",

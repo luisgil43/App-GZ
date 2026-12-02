@@ -58,6 +58,11 @@
       box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.13) !important;
     }
 
+    #id_monto_mmoo[readonly] {
+      background-color: #f1f5f9;
+      color: #475569;
+    }
+
     textarea.cotizacion-field {
       min-height: 120px;
       resize: vertical;
@@ -618,6 +623,16 @@
 
             </div>
 
+            <div class="md:col-span-2">
+              <label for="id_modalidad_pago_tecnicos" class="field-label">
+                Modalidad de pago a técnicos
+                <span class="field-required">*</span>
+              </label>
+              {{ form.modalidad_pago_tecnicos|add_class:"cotizacion-field"|attr:"id:id_modalidad_pago_tecnicos" }}
+              {{ form.modalidad_pago_tecnicos.errors }}
+              <div id="paymentInfo" class="payment-info mt-4" aria-live="polite" hidden></div>
+            </div>
+
             <!-- MONTO UF -->
 
             <div>
@@ -651,9 +666,8 @@
 
             <div>
 
-              <label class="field-label">
-                Monto MMOO (Pesos)
-                <span class="field-required">*</span>
+              <label for="id_monto_mmoo" class="field-label">
+                Monto MMOO (CLP)
               </label>
 
               <div class="relative">
@@ -668,16 +682,17 @@
                   $
                 </div>
 
-                {{ form.monto_mmoo|add_class:"cotizacion-field con-prefijo-clp"|attr:"id:id_monto_mmoo"|attr:"placeholder:0" }}
+                {% with campo_mmoo=form.monto_mmoo|add_class:"cotizacion-field con-prefijo-clp"|attr:"id:id_monto_mmoo"|attr:"placeholder:0" %}
+                  {% if form.modalidad_pago_tecnicos.value == "tarifa_actividad" %}
+                    {{ campo_mmoo|attr:"readonly:readonly" }}
+                  {% else %}
+                    {{ campo_mmoo }}
+                  {% endif %}
+                {% endwith %}
 
               </div>
 
               {{ form.monto_mmoo.errors }}
-
-              <p class="field-help">
-                Puedes ingresar 0. En ese caso se utilizarán las tarifas individuales
-                configuradas para los técnicos de esta actividad.
-              </p>
 
             </div>
 
@@ -685,46 +700,6 @@
 
         </div>
 
-        <!-- ================================================= -->
-        <!-- MODALIDAD DE PAGO                                 -->
-        <!-- ================================================= -->
-
-        <div class="mt-6 border-t border-slate-100 pt-6">
-
-          <div class="mb-4">
-
-            <h2 class="text-sm font-black uppercase tracking-wide text-slate-800">
-              Modalidad de pago a técnicos
-            </h2>
-
-            <p class="mt-1 text-xs text-slate-500">
-              Define cómo se calculará el pago de los trabajadores asignados.
-            </p>
-
-          </div>
-
-          <div>
-
-            <label for="id_modalidad_pago_tecnicos" class="field-label">
-              Modalidad de pago
-              <span class="field-required">*</span>
-            </label>
-
-            {{ form.modalidad_pago_tecnicos|add_class:"cotizacion-field"|attr:"id:id_modalidad_pago_tecnicos" }}
-
-            {{ form.modalidad_pago_tecnicos.errors }}
-
-          </div>
-
-          <div
-            id="paymentInfo"
-            class="payment-info mt-4"
-            aria-live="polite"
-          >
-            Selecciona una modalidad para conocer cómo se calcularán los pagos.
-          </div>
-
-        </div>
 
       </div>
 
@@ -1199,6 +1174,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     const tipo = modalidad.value;
+    if (montoMmoo) {
+      montoMmoo.readOnly = tipo === "tarifa_actividad";
+    }
 
     const montoTexto = montoMmoo
       ? montoMmoo.value.trim()
@@ -1213,6 +1191,7 @@ document.addEventListener("DOMContentLoaded", function () {
       ? null
       : Number(montoNormalizado);
 
+    paymentInfo.hidden = false;
     paymentInfo.className = "payment-info mt-4";
 
     if (tipo === "tarifa_actividad") {
@@ -1220,9 +1199,8 @@ document.addEventListener("DOMContentLoaded", function () {
       paymentInfo.classList.add("tarifa");
 
       paymentInfo.textContent =
-        "Tarifa por actividad: el sistema calculará automáticamente " +
-        "la MMOO sumando las tarifas individuales de los técnicos " +
-        "que se asignen al servicio. Puedes dejar la MMOO en 0.";
+        "La MMOO se calculará según las tarifas individuales " +
+        "de los técnicos asignados.";
 
     } else if (tipo === "mmoo_cotizacion") {
 
