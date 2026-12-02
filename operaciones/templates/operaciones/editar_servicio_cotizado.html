@@ -59,6 +59,11 @@
       box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.13) !important;
     }
 
+    #id_monto_mmoo[readonly] {
+      background-color: #f1f5f9;
+      color: #475569;
+    }
+
     textarea.cotizacion-field {
       min-height: 120px;
       resize: vertical;
@@ -316,7 +321,6 @@
     <form method="post" id="editarCotizacionForm">
 
       {% csrf_token %}
-      {% if solo_mes %}<input type="hidden" name="accion" value="guardar_mes_produccion">{% endif %}
 
       <input
         type="hidden"
@@ -671,6 +675,15 @@
 
             </div>
 
+            <div class="md:col-span-2">
+              <label for="id_modalidad_pago_tecnicos" class="field-label">
+                Modalidad de pago a técnicos
+              </label>
+              {{ form.modalidad_pago_tecnicos|add_class:"cotizacion-field"|attr:"id:id_modalidad_pago_tecnicos" }}
+              {{ form.modalidad_pago_tecnicos.errors }}
+              <div id="paymentInfo" class="payment-info mt-4" aria-live="polite" hidden></div>
+            </div>
+
             <!-- ============================================= -->
             <!-- MONTO UF                                      -->
             <!-- ============================================= -->
@@ -750,6 +763,7 @@
                   id="id_monto_mmoo"
                   name="monto_mmoo"
                   {% if solo_mes %}disabled{% endif %}
+                  {% if form.modalidad_pago_tecnicos.value == "tarifa_actividad" %}readonly{% endif %}
                   value="{{ form.monto_mmoo.value|default_if_none:'' }}"
                   class="cotizacion-field con-prefijo-clp"
                   inputmode="decimal"
@@ -778,59 +792,6 @@
 
         </div>
 
-        <!-- ================================================= -->
-        <!-- MODALIDAD DE PAGO                                 -->
-        <!-- ================================================= -->
-
-        <div class="mt-6 border-t border-slate-100 pt-6">
-
-          <div class="mb-4">
-
-            <h2 class="text-sm font-black uppercase tracking-wide text-slate-800">
-              Modalidad de pago a técnicos
-            </h2>
-
-            <p class="mt-1 text-xs text-slate-500">
-              Se conserva la modalidad registrada hasta que
-              selecciones otra opción.
-            </p>
-
-          </div>
-
-          <div>
-
-            <label
-              for="id_modalidad_pago_tecnicos"
-              class="field-label"
-            >
-              Modalidad de pago
-            </label>
-
-            {{ form.modalidad_pago_tecnicos|add_class:"cotizacion-field"|attr:"id:id_modalidad_pago_tecnicos" }}
-
-            {{ form.modalidad_pago_tecnicos.errors }}
-
-          </div>
-
-          <div
-            id="paymentInfo"
-            class="payment-info mt-4"
-            aria-live="polite"
-          >
-            Consultando modalidad registrada...
-          </div>
-
-          {% if not servicio.modalidad_pago_tecnicos %}
-
-            <p class="field-help mt-3">
-              Este servicio pertenece al esquema histórico de pagos.
-              Su modalidad original se conservará mientras no se
-              seleccione una nueva modalidad.
-            </p>
-
-          {% endif %}
-
-        </div>
 
 
       </div>
@@ -872,14 +833,8 @@
             hover:-translate-y-0.5 hover:shadow-lg
           "
         >
-          💾 {% if solo_mes %}Guardar mes de producción{% else %}Guardar Cambios{% endif %}
+          💾 Guardar cambios
         </button>
-        {% if puede_cambiar_mes and not solo_mes %}
-          <button type="submit" name="accion" value="guardar_mes_produccion" formnovalidate
-                  class="rounded-xl border border-teal-600 bg-white px-5 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50">
-            Guardar mes de producción
-          </button>
-        {% endif %}
 
       </div>
 
@@ -1722,6 +1677,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const tipo = modalidad.value;
 
+    if (montoMmoo) {
+      montoMmoo.readOnly = tipo === "tarifa_actividad";
+    }
+
+    paymentInfo.hidden = false;
     paymentInfo.className = "payment-info mt-4";
 
     if (tipo === "tarifa_actividad") {
@@ -1729,7 +1689,7 @@ document.addEventListener("DOMContentLoaded", function () {
       paymentInfo.classList.add("tarifa");
 
       paymentInfo.textContent =
-        "Tarifa por actividad: la MMOO se calculará " +
+        "La MMOO se calculará " +
         "según las tarifas individuales configuradas " +
         "para los técnicos asignados.";
 
@@ -1752,27 +1712,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     }
 
-    // Este método solo cambia el mensaje visual.
-    // No modifica montoMmoo.value ni modalidad.value.
-
   }
 
   if (modalidad) {
-
-    modalidad.addEventListener(
-      "change",
-      actualizarModalidad
-    );
-
-  }
-
-  if (montoMmoo) {
-
-    montoMmoo.addEventListener(
-      "input",
-      actualizarModalidad
-    );
-
+    modalidad.addEventListener("change", actualizarModalidad);
   }
 
   actualizarModalidad();

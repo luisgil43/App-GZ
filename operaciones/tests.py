@@ -36,6 +36,7 @@ class MesProduccionCotizacionTests(TestCase):
         tecnico = usuarios.objects.create_user(username="tecnico_mes")
         servicio = ServicioCotizado.objects.create(
             mes_produccion="Diciembre 2026", estado="en_revision_supervisor",
+            id_claro="PRUEBA_MES", region="13", id_new="PRUEBA_NEW",
             detalle_tarea="Mantenimiento", monto_cotizado=200000, monto_mmoo=100000,
         )
         servicio.trabajadores_asignados.add(tecnico)
@@ -45,7 +46,8 @@ class MesProduccionCotizacionTests(TestCase):
         url = reverse("operaciones:editar_servicio_cotizado", args=[servicio.pk])
         self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
         respuesta = self.client.get(url)
-        self.assertContains(respuesta, "Guardar mes de producción")
+        self.assertContains(respuesta, "Guardar cambios", count=1)
+        self.assertNotContains(respuesta, "Guardar mes de producción")
         self.assertContains(respuesta, 'name="detalle_tarea"')
         self.assertContains(respuesta, "Proyecto y actividad")
         self.assertTrue(respuesta.context["form"].fields["detalle_tarea"].disabled)
@@ -55,7 +57,7 @@ class MesProduccionCotizacionTests(TestCase):
         self.assertEqual(cotizacion.values().get(), datos_originales)
 
         respuesta = self.client.post(url, {
-            "accion": "guardar_mes_produccion", "mes_produccion": "Noviembre 2026",
+            "mes_produccion": "Noviembre 2026",
             "estado": "cotizado", "detalle_tarea": "Otro detalle", "monto_mmoo": "1",
         })
         self.assertRedirects(respuesta, reverse("operaciones:listar_servicios_pm"),
@@ -69,16 +71,20 @@ class MesProduccionCotizacionTests(TestCase):
         pm.roles.add(rol_pm)
         self.client.force_login(pm, backend="django.contrib.auth.backends.ModelBackend")
         respuesta = self.client.get(url)
-        self.assertContains(respuesta, "Guardar Cambios")
-        self.assertContains(respuesta, "Guardar mes de producción")
+        self.assertContains(respuesta, "Guardar cambios", count=1)
+        self.assertNotContains(respuesta, "Guardar mes de producción")
         self.assertFalse(respuesta.context["form"].fields["detalle_tarea"].disabled)
         respuesta = self.client.post(url, {
-            "accion": "guardar_mes_produccion", "mes_produccion": "Octubre 2026",
-            "detalle_tarea": "Otro detalle",
+            "mes_produccion": "Octubre 2026", "id_claro": servicio.id_claro,
+            "region": servicio.region, "id_new": servicio.id_new,
+            "detalle_tarea": "Otro detalle", "monto_cotizado": "200000",
+            "monto_mmoo": "100000",
         })
         self.assertRedirects(respuesta, reverse("operaciones:listar_servicios_pm"),
                              fetch_redirect_response=False)
-        self.assertEqual(cotizacion.values().get(), {**datos_originales, "mes_produccion": "Octubre 2026"})
+        self.assertEqual(cotizacion.values().get(), {
+            **datos_originales, "mes_produccion": "Octubre 2026", "detalle_tarea": "Otro detalle",
+        })
 
 
 class AjusteProduccionMensualTests(TestCase):

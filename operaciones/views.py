@@ -3083,7 +3083,10 @@ def editar_servicio_cotizado(request, pk):
                         servicio.proyecto_id != proyecto_anterior_id
                         or servicio.actividad_id != actividad_anterior_id
                         or modalidad != modalidad_anterior
-                        or servicio.mes_produccion != mes_anterior
+                        or (
+                            servicio.mes_produccion != mes_anterior
+                            and not puede_cambiar_mes
+                        )
                     )
 
                     if modalidad_anterior == "mmoo_cotizacion":
@@ -3105,8 +3108,9 @@ def editar_servicio_cotizado(request, pk):
                                 "Esta cotización ya tiene técnicos "
                                 "asignados o importes individuales "
                                 "registrados. No puedes modificar "
-                                "su proyecto, actividad, modalidad, "
-                                "mes de producción ni MMOO."
+                                "su proyecto, actividad, modalidad ni MMOO. "
+                                "El mes de producción solo puede cambiarse "
+                                "durante la revisión del supervisor por PM o Administración."
                             ),
                         )
 
@@ -3185,22 +3189,24 @@ def editar_servicio_cotizado(request, pk):
                     # VINCULAR PLANIFICACIÓN MENSUAL EXACTA
                     # ====================================================
 
-                    candidato = obtener_sitio_planificado_para_servicio(
-                        id_claro=servicio.id_claro,
-                        mes_produccion=servicio.mes_produccion,
+                    cambia_mes_en_revision = (
+                        puede_cambiar_mes
+                        and servicio.id_claro == id_claro_anterior
+                        and mes_normalizado != normalizar_mes_produccion(mes_anterior)
                     )
+                    if not cambia_mes_en_revision:
+                        candidato = obtener_sitio_planificado_para_servicio(
+                            id_claro=servicio.id_claro,
+                            mes_produccion=servicio.mes_produccion,
+                        )
 
-                    if candidato is not None:
-                        servicio.sitio_planificado = candidato
-                    elif (
-                        servicio.id_claro != id_claro_anterior
-                        or normalizar_mes_produccion(
-                            servicio.mes_produccion
-                        ) != normalizar_mes_produccion(mes_anterior)
-                    ):
-                        # Si cambio la identidad o el periodo,
-                        # no conservar una relacion anterior incorrecta.
-                        servicio.sitio_planificado = None
+                        if candidato is not None:
+                            servicio.sitio_planificado = candidato
+                        elif (
+                            servicio.id_claro != id_claro_anterior
+                            or mes_normalizado != normalizar_mes_produccion(mes_anterior)
+                        ):
+                            servicio.sitio_planificado = None
                     # Si no cambiaron sitio ni periodo y no hay
                     # candidato nuevo, conservar el vinculo existente.
                     servicio.save()
@@ -3250,7 +3256,6 @@ def editar_servicio_cotizado(request, pk):
             "form": form,
             "form_mes": form_mes,
             "solo_mes": solo_mes,
-            "puede_cambiar_mes": puede_cambiar_mes,
             "servicio": servicio,
             "next_url": next_url,
             "actividades_disponibles": actividades_disponibles,
