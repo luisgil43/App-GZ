@@ -19,7 +19,7 @@ from planificacion.views.analisis_batch_semanal import (
 from planificacion.views.traslado_mes_manual import mover_sitios_mes_masivo
 from planificacion.views.exportacion_mensual import exportar_asignacion_mensual
 from planificacion.views.asignacion_mensual import (
-    descartar_continuidad_semanal, mover_sitios_semana_masivo,
+    agregar_sitios_manuales, descartar_continuidad_semanal, mover_sitios_semana_masivo,
     eliminar_sitio_asignacion_mensual)
 from planificacion.views.asignacion_operativa import (
     confirmar_asignacion_dia, confirmar_asignacion_salida,
@@ -151,6 +151,11 @@ urlpatterns = [
         "mensual/<int:pk>/",
         lista_asignacion_mensual,
         name="lista_asignacion_mensual",
+    ),
+    path(
+        "mensual/<int:pk>/agregar-sitios/",
+        agregar_sitios_manuales,
+        name="agregar_sitios_manuales",
     ),
     # GZ_ELIMINAR_SITIO_MENSUAL_V1
     path(

@@ -375,6 +375,12 @@ Nueva Planificación Mensual
         </a>
 
 
+        {% if modo == "crear" %}
+          <button type="submit" name="continuar" value="manual"
+                  class="rounded-xl border border-sky-200 bg-sky-50 px-5 py-2.5 text-sm font-bold text-sky-900 hover:bg-sky-100">
+            Crear y agregar sitios
+          </button>
+        {% endif %}
         <button
           type="submit"
           class="

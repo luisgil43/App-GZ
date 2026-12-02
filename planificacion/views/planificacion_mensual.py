@@ -160,7 +160,9 @@ def crear_planificacion_mensual(request):
             )
 
             return redirect(
-                "planificacion:lista_asignacion_mensual",
+                "planificacion:agregar_sitios_manuales"
+                if request.POST.get("continuar") == "manual"
+                else "planificacion:lista_asignacion_mensual",
                 pk=planificacion.pk,
             )
 

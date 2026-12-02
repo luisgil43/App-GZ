@@ -41,6 +41,30 @@ class CargaPlanificacionDiariaTests(TestCase):
             activo_en_mes=True,
         )
 
+    def test_crear_mes_y_agregar_sitios_sin_importacion(self):
+        admin = get_user_model().objects.create_superuser(username="admin_planificacion")
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+        sitios = [SitioMovil.objects.create(
+            id_claro=codigo, id_sites=codigo, nombre="Estación manual",
+        ) for codigo in ("01_301", "01_302")]
+        respuesta = self.client.post(reverse("planificacion:crear_planificacion_mensual"), {
+            "anio": 2026, "mes": 12, "continuar": "manual",
+        })
+        mes = PlanificacionMensual.objects.get(anio=2026, mes=12)
+        url = reverse("planificacion:agregar_sitios_manuales", args=[mes.pk])
+        self.assertRedirects(respuesta, url, fetch_redirect_response=False)
+        self.assertContains(self.client.get(url, {"q": "Estación manual"}), "01_301")
+        seleccion = {"sitios": [sitio.pk for sitio in sitios]}
+        for _ in range(2):
+            self.assertRedirects(
+                self.client.post(url, seleccion),
+                reverse("planificacion:lista_asignacion_mensual", args=[mes.pk]),
+                fetch_redirect_response=False,
+            )
+        self.assertEqual(mes.sitios.count(), 2)
+        self.assertEqual(mes.sitios.filter(estado="pendiente", estado_permiso="sin_gestion",
+                                          importacion_origen__isnull=True).count(), 2)
+
     def crear_servicio(self, sitio, estado):
         return ServicioCotizado.objects.create(
             sitio_planificado=sitio,

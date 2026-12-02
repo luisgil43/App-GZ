@@ -1,14 +1,16 @@
 import uuid
 
+from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, IntegerField, OuterRef, Prefetch, Subquery, Value
+from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from operaciones.models import SitioMovil
 
 from planificacion.forms.asignacion_mensual import \
     ImportarAsignacionMensualForm
@@ -27,6 +29,46 @@ from planificacion.services.mover_semana import \
 from usuarios.decoradores import rol_requerido
 
 CACHE_TIMEOUT = 60 * 30
+
+
+@login_required
+@rol_requerido("admin", "pm", "supervisor")
+def agregar_sitios_manuales(request, pk):
+    planificacion = get_object_or_404(PlanificacionMensual, pk=pk)
+    termino = request.GET.get("q", "").strip()[:100]
+    catalogo = SitioMovil.objects.all()
+    buscados = catalogo.filter(
+        Q(id_claro__icontains=termino) | Q(id_sites__icontains=termino) | Q(nombre__icontains=termino),
+    ) if termino else catalogo.none()
+
+    if request.method == "POST":
+        seleccion = request.POST.getlist("sitios")
+        try:
+            if len(seleccion) > 40:
+                raise ValidationError("Selecciona hasta 40 sitios a la vez.")
+            sitios = forms.ModelMultipleChoiceField(queryset=catalogo).clean(seleccion)
+        except ValidationError as error:
+            messages.error(request, error.messages[0])
+        else:
+            creados = 0
+            with transaction.atomic():
+                for sitio in sitios.order_by("pk"):
+                    _, creado = SitioPlanificado.objects.get_or_create(
+                        planificacion=planificacion, sitio=sitio,
+                        defaults={"creado_por": request.user, "actualizado_por": request.user},
+                    )
+                    creados += creado
+            if creados:
+                messages.success(request, f"Sitios agregados a la planificación mensual: {creados}.")
+            if creados < len(seleccion):
+                messages.info(request, "Los sitios que ya tenían un registro en el mes se conservaron.")
+            return redirect("planificacion:lista_asignacion_mensual", pk=pk)
+
+    registrados = planificacion.sitios.filter(sitio_id=OuterRef("pk"))
+    return render(request, "planificacion/asignacion_mensual/agregar_manualmente.html", {
+        "planificacion": planificacion, "termino": termino,
+        "sitios": buscados.annotate(registrado=Exists(registrados)).order_by("id_claro", "pk")[:40],
+    })
 
 
 def _preview_cache_key(
