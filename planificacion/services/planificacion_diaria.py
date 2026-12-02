@@ -3806,6 +3806,14 @@ def _ultimo_servicio_por_sitio():
     ).order_by("-pk")
 
 
+def ids_sitios_con_servicio_finalizado():
+    return ServicioCotizado.objects.filter(
+        sitio_planificado_id__isnull=False,
+        pk=Subquery(_ultimo_servicio_por_sitio().values("pk")[:1]),
+        estado__in=ESTADOS_OPERACIONES_FINALIZADOS,
+    ).values("sitio_planificado_id")
+
+
 def obtener_servicios_operacionales_por_sitio(ids_sitio_planificado):
     servicios = ServicioCotizado.objects.filter(
         sitio_planificado_id__in=ids_sitio_planificado,

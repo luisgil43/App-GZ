@@ -148,6 +148,11 @@ urlpatterns = [
     # ASIGNACIÓN MENSUAL
     # ========================================================
     path(
+        "mensual/agregar-sitios/",
+        agregar_sitios_manuales,
+        name="seleccionar_mes_para_agregar_sitios",
+    ),
+    path(
         "mensual/<int:pk>/",
         lista_asignacion_mensual,
         name="lista_asignacion_mensual",

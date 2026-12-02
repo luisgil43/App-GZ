@@ -33,7 +33,23 @@ CACHE_TIMEOUT = 60 * 30
 
 @login_required
 @rol_requerido("admin", "pm", "supervisor")
-def agregar_sitios_manuales(request, pk):
+def agregar_sitios_manuales(request, pk=None):
+    if pk is None:
+        formulario = forms.Form(request.GET or None)
+        formulario.fields["mes"] = forms.ModelChoiceField(
+            label="Mes de destino",
+            queryset=PlanificacionMensual.objects.order_by("-anio", "-mes"),
+            empty_label="Selecciona un mes",
+            widget=forms.Select(attrs={
+                "class": "w-full rounded-lg border border-slate-300 px-3 py-2 sm:w-auto",
+            }),
+        )
+        if formulario.is_valid():
+            return redirect("planificacion:agregar_sitios_manuales", pk=formulario.cleaned_data["mes"].pk)
+        return render(request, "planificacion/asignacion_mensual/agregar_manualmente.html", {
+            "formulario_mes": formulario,
+        })
+
     planificacion = get_object_or_404(PlanificacionMensual, pk=pk)
     termino = request.GET.get("q", "").strip()[:100]
     catalogo = SitioMovil.objects.all()
@@ -61,7 +77,7 @@ def agregar_sitios_manuales(request, pk):
             if creados:
                 messages.success(request, f"Sitios agregados a la planificación mensual: {creados}.")
             if creados < len(seleccion):
-                messages.info(request, "Los sitios que ya tenían un registro en el mes se conservaron.")
+                messages.warning(request, "Uno o más sitios ya estaban registrados en este mes. Se conservó el registro existente.")
             return redirect("planificacion:lista_asignacion_mensual", pk=pk)
 
     registrados = planificacion.sitios.filter(sitio_id=OuterRef("pk"))
@@ -896,6 +912,12 @@ def importar_asignacion_mensual(
                     f"{resultado['no_encontrados']}."
                 ),
             )
+            if resultado["ya_existentes"]:
+                messages.warning(
+                    request,
+                    f"{resultado['ya_existentes']} sitio(s) ya estaban registrados en este mes. "
+                    "Se utilizaron los registros existentes para evitar duplicados.",
+                )
 
             # =================================================
             # DETECTAR SEMANA OPERACIONAL VIGENTE

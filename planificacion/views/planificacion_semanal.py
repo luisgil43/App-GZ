@@ -24,8 +24,9 @@ from planificacion.modelos import (SalidaPlanificacionDiaria,
 from planificacion.models import (BatchPlanificacionSemanal, ContactoSitio,
                                   PlanificacionMensual, SitioBatchSemanal,
                                   SitioPlanificado)
-from planificacion.services.planificacion_diaria import \
-    obtener_estado_operacional_sitio
+from planificacion.services.planificacion_diaria import (
+    ids_sitios_con_servicio_finalizado, obtener_estado_operacional_sitio,
+)
 from planificacion.services.liberacion_semanal import (
     liberar_sitios_de_semanas_vencidas, participaciones_semanales_reservadas,
 )
@@ -1296,6 +1297,8 @@ def mapa_batches_mensuales(
         SitioPlanificado.objects.filter(
             planificacion=mensual,
         )
+        .exclude(pk__in=ids_sitios_con_servicio_finalizado())
+        .exclude(estado_permiso="rechazado")
         .exclude(
             estado__in=[
                 "completado",

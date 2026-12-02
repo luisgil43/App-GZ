@@ -1068,6 +1068,8 @@ def obtener_candidatos_batch(
     que representen el mismo SitioMovil físico.
     """
 
+    from planificacion.services.planificacion_diaria import ids_sitios_con_servicio_finalizado
+
     # ========================================================
     # PLANIFICACIONES PARTICIPANTES
     # ========================================================
@@ -1152,6 +1154,8 @@ def obtener_candidatos_batch(
         .exclude(
             sitio_id__in=sitios_fisicos_comprometidos,
         )
+        .exclude(pk__in=ids_sitios_con_servicio_finalizado())
+        .exclude(estado_permiso="rechazado")
         .exclude(
             estado__in=[
                 "completado",
@@ -2079,6 +2083,8 @@ def obtener_resumen_planificacion_mensual(
     no exclusivamente por SitioPlanificado.
     """
 
+    from planificacion.services.planificacion_diaria import ids_sitios_con_servicio_finalizado
+
     sitios_mes = SitioPlanificado.objects.filter(
         planificacion=planificacion,
         activo_en_mes=True,
@@ -2141,7 +2147,9 @@ def obtener_resumen_planificacion_mensual(
     # ========================================================
 
     disponibles_nuevo_batch = (
-        sitios_mes.exclude(
+        sitios_mes.exclude(pk__in=ids_sitios_con_servicio_finalizado())
+        .exclude(estado_permiso="rechazado")
+        .exclude(
             estado__in=[
                 "completado",
                 "cancelado",

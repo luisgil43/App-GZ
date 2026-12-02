@@ -7,6 +7,7 @@ from django.utils import timezone
 from planificacion.models import (BatchPlanificacionSemanal,
                                   PlanificacionMensual, SitioBatchSemanal,
                                   SitioPlanificado)
+from planificacion.services.planificacion_diaria import ids_sitios_con_servicio_finalizado
 from planificacion.services.motor_batch_semanal.clustering import \
     detectar_clusters
 from planificacion.services.motor_batch_semanal.cuadrillas import \
@@ -682,6 +683,7 @@ def obtener_sitios_residuales_batch(
         .exclude(
             sitio_planificado__estado__in=(ESTADOS_SITIO_NO_DISPONIBLES),
         )
+        .exclude(sitio_planificado__estado_permiso="rechazado")
         .select_related(
             "sitio_planificado",
             "sitio_planificado__sitio",
@@ -1044,6 +1046,8 @@ def obtener_candidatos_planificacion_nueva(
         .exclude(
             pk__in=ids_ya_en_batch,
         )
+        .exclude(pk__in=ids_sitios_con_servicio_finalizado())
+        .exclude(estado_permiso="rechazado")
         .exclude(
             estado__in=ESTADOS_SITIO_NO_DISPONIBLES,
         )
@@ -1704,6 +1708,8 @@ def confirmar_sitios_para_completar_semana(
             planificacion=planificacion_nueva,
             activo_en_mes=True,
         )
+        .exclude(pk__in=ids_sitios_con_servicio_finalizado())
+        .exclude(estado_permiso="rechazado")
         .select_related(
             "sitio",
         )

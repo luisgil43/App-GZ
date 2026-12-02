@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from planificacion.modelos import SitioSalidaPlanificacionDiaria
@@ -10,9 +11,18 @@ ESTADOS_HISTORICOS = ("excluido", "reemplazado")
 
 
 def participaciones_semanales_reservadas():
+    from planificacion.services.planificacion_diaria import ids_sitios_con_servicio_finalizado
+
+    ultimo_inicio_vencido = timezone.localdate() - timedelta(days=7)
     return SitioBatchSemanal.objects.exclude(
         estado__in=ESTADOS_HISTORICOS,
-    ).exclude(batch__estado="cancelado")
+    ).exclude(batch__estado="cancelado").exclude(
+        Q(batch__fecha_inicio__lte=ultimo_inicio_vencido)
+        & (
+            Q(sitio_planificado__estado="completado")
+            | Q(sitio_planificado_id__in=ids_sitios_con_servicio_finalizado())
+        )
+    )
 
 
 @transaction.atomic

@@ -252,6 +252,7 @@ Planificación Mensual
 
         {% if request.user.es_admin_general or request.user.es_pm or request.user.es_supervisor%}
 
+        <div class="flex flex-wrap items-center gap-2">
           <a
             href="{% url 'planificacion:crear_planificacion_mensual' %}"
             class="
@@ -277,6 +278,11 @@ Planificación Mensual
           >
             ➕ Nueva planificación
           </a>
+          <a href="{% url 'planificacion:seleccionar_mes_para_agregar_sitios' %}"
+             class="inline-flex items-center justify-center rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-900 hover:bg-sky-100">
+            Agregar sitios manualmente
+          </a>
+        </div>
 
         {% endif %}
 
