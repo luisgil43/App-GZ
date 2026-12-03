@@ -895,7 +895,8 @@
 
   function dibujarSello(canvas, textos) {
     const ctx = canvas.getContext("2d");
-    let tamano = Math.max(14, Math.round(canvas.width * 0.037));
+    const ladoCorto = Math.min(canvas.width, canvas.height);
+    let tamano = Math.max(14, Math.round(ladoCorto * 0.037));
     let lineas;
     do {
       ctx.font = `700 ${tamano}px Arial, sans-serif`;
