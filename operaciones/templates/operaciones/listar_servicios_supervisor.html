@@ -1075,12 +1075,6 @@
                     ➕ Agregar más técnicos
                   </a>
 
-                  {% if servicio.motivo_rechazo %}
-                    <div class="mt-1 text-xs text-amber-700 whitespace-pre-wrap break-words">
-                      <strong>Motivo reapertura:</strong> {{ servicio.motivo_rechazo }}
-                    </div>
-                  {% endif %}
-
                 {% elif servicio.estado == 'aprobado_supervisor' %}
                   <a href="{% url 'operaciones:fotos_revisar_sesion' servicio.id %}?next={{ request.get_full_path|urlencode }}"
                      class="text-emerald-700 hover:underline block">

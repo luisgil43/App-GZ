@@ -821,9 +821,6 @@ def download_requirements_template(request, servicio_id, ext):
             "foto",
             "",
             "",
-            "foto",
-            "",
-            "",
         ],
         [
             "Foto durante instalación",
@@ -847,6 +844,9 @@ def download_requirements_template(request, servicio_id, ext):
             "Foto adicional del sitio",
             3,
             0,
+            "",
+            "foto",
+            "",
             "",
         ],
     ]
@@ -2269,6 +2269,7 @@ def finalize_upload(request, asig_id: int):
         "ok": True,
         "evidencia": {
             "id": ev.id, "url": url, "titulo": titulo, "fecha": fecha_txt,
+            "nota": ev.nota,
             "lat": ev.lat, "lng": ev.lng, "acc": ev.gps_accuracy_m,
             "req_id": ev.requisito_id,
         },
@@ -2469,7 +2470,9 @@ def upload_evidencias_fotos(request, pk):
 
     requisitos = list(requisitos)
     for r in requisitos:
-        r.foto_requisito_id = fotos_por_titulo.get(_norm_title(r.titulo))
+        r.foto_requisito_id, r.foto_requisito_nota = fotos_por_titulo.get(
+            _norm_title(r.titulo), (None, ""),
+        )
         r.completed_global = r.foto_requisito_id is not None
 
     locked_ids = [r.id for r in requisitos if r.completed_global and r.uploaded == 0]
@@ -2647,6 +2650,7 @@ def upload_evidencias_ajax(request, pk, *, _origen_camara=None):
             "url": ev.imagen.url,
             "titulo": titulo,
             "fecha": fecha_txt,
+            "nota": ev.nota,
             "lat": ev.lat, "lng": ev.lng, "acc": ev.gps_accuracy_m,
             "req_id": ev.requisito_id if ev.requisito_id else None,
         },
@@ -2686,7 +2690,8 @@ def _fotos_por_titulo(sesion):
     for titulo, foto_id in evidencias:
         clave = _norm_title(titulo)
         fotos[clave] = max(fotos.get(clave, 0), foto_id)
-    return fotos
+    notas = dict(EvidenciaFoto.objects.filter(pk__in=fotos.values()).values_list("pk", "nota"))
+    return {titulo: (foto_id, notas.get(foto_id, "")) for titulo, foto_id in fotos.items()}
 
 
 @login_required
@@ -2760,11 +2765,12 @@ def fotos_status_json(request, asignacion_id=None, asig_id=None, *args, **kwargs
     )
     requisitos_resp = []
     for r in reqs_tech:
-        foto_id = fotos_por_titulo.get(_norm_title(r["titulo"]))
+        foto_id, nota = fotos_por_titulo.get(_norm_title(r["titulo"]), (None, ""))
         requisitos_resp.append({
             "id": r["id"],
             "global_done": foto_id is not None,
             "foto_id": foto_id,
+            "foto_nota": nota,
         })
 
     # Faltantes globales (solo obligatorios activos por norma)
@@ -3527,6 +3533,7 @@ def _xlsx_path_from_evqs(servicio, ev_qs) -> str:
       - Nunca desborda.
     """
     import os
+    from textwrap import wrap
     from tempfile import NamedTemporaryFile
 
     from django.conf import settings
@@ -3750,10 +3757,20 @@ def _xlsx_path_from_evqs(servicio, ev_qs) -> str:
 
         # Nota
         info_row = img_bottom + 1
-        _set_rows(info_row, 1, 30)
         nota_txt = (ev.nota or "").strip()
+        texto = f"Nota: {nota_txt}" if nota_txt else ""
+        lineas = sum(max(1, len(wrap(linea, width=max(1, BLOCK_WIDTH_CH - 4))))
+                     for linea in texto.splitlines())
+        altura = min(409, max(30, 10 + lineas * 16))
+        ws.row_dimensions[info_row].height = max(
+            ws.row_dimensions[info_row].height or 0, altura,
+        )
         _merge_with_border(info_row, left_col_idx, info_row,
-                           left_col_idx + BLOCK_COLS - 1, nota_txt, align="center")
+                           left_col_idx + BLOCK_COLS - 1, texto, align="left")
+        if nota_txt:
+            celda = ws.cell(row=info_row, column=left_col_idx)
+            celda.font = Font(bold=True, color="164E63")
+            celda.fill = PatternFill("solid", fgColor="ECFEFF")
 
     # Iteración
     cur_row = 3

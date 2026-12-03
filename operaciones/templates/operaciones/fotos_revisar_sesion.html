@@ -440,7 +440,12 @@
     {% endif %}
   {% endif %}
 </div>
-      {% if item.foto.nota %}<div class="text-gray-600">{{ item.foto.nota }}</div>{% endif %}
+      {% if item.foto.nota %}
+        <div class="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-slate-800">
+          <p class="font-semibold text-sky-900">Nota de la foto</p>
+          <p class="whitespace-pre-wrap break-words">{{ item.foto.nota }}</p>
+        </div>
+      {% endif %}
     </figcaption>
   </figure>
 
@@ -565,7 +570,12 @@
     {% endif %}
   {% endif %}
 </div>
-      {% if item.foto.nota %}<div class="text-gray-600">{{ item.foto.nota }}</div>{% endif %}
+      {% if item.foto.nota %}
+        <div class="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-slate-800">
+          <p class="font-semibold text-sky-900">Nota de la foto</p>
+          <p class="whitespace-pre-wrap break-words">{{ item.foto.nota }}</p>
+        </div>
+      {% endif %}
     </figcaption>
   </figure>
 

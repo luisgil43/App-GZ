@@ -2,6 +2,7 @@ import json
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import urlencode
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
@@ -17,7 +18,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from PIL import Image
 from usuarios.models import Rol
 
@@ -830,6 +831,7 @@ class EntregableServicioTests(TestCase):
         equivalente = RequisitoFoto.objects.create(tecnico_sesion=otra_asignacion, titulo="Malla", etapa="despues")
         evidencia = EvidenciaFoto.objects.create(
             tecnico_sesion=otra_asignacion, requisito=equivalente, imagen="fotos/compartida.jpg",
+            nota="Verificar la malla antes del cierre.",
         )
         pantalla = reverse("operaciones:fotos_upload", args=[asignacion.pk])
         estado = reverse("operaciones:fotos_status_json", args=[asignacion.pk])
@@ -839,8 +841,9 @@ class EntregableServicioTests(TestCase):
         respuesta = self.client.get(pantalla)
         self.assertContains(respuesta, "Buscar requerimiento")
         self.assertContains(respuesta, f'src="{foto}"')
+        self.assertContains(respuesta, evidencia.nota)
         self.assertIn(
-            {"id": propio.pk, "global_done": True, "foto_id": evidencia.pk},
+            {"id": propio.pk, "global_done": True, "foto_id": evidencia.pk, "foto_nota": evidencia.nota},
             self.client.get(estado).json()["requisitos"],
         )
         with patch.object(EvidenciaFoto._meta.get_field("imagen"), "storage", self.almacen):
@@ -858,3 +861,26 @@ class EntregableServicioTests(TestCase):
         self.servicio.trabajadores_asignados.remove(self.tecnico)
         self.assertEqual(self.client.get(foto).status_code, 404)
         self.assertEqual(self.client.get(estado).status_code, 404)
+
+    def test_reporte_fotografico_destaca_la_nota_junto_a_la_foto(self):
+        from operaciones.views_fotos import _xlsx_path_reporte_fotografico
+
+        asignacion = self.asignar_tecnico_en_proceso()
+        evidencia = EvidenciaFoto.objects.create(
+            tecnico_sesion=asignacion, imagen="fotos/malla.jpg",
+            nota="Malla revisada.\n" + "Detalle de la inspección. " * 12,
+        )
+        EvidenciaFoto.objects.create(tecnico_sesion=asignacion, imagen="fotos/segunda.jpg")
+        with patch("operaciones.views_fotos._wb_from_template", side_effect=Workbook), patch(
+            "operaciones.views_fotos._tmp_jpeg_from_evidencia_reporte", side_effect=FileNotFoundError,
+        ):
+            ruta = Path(_xlsx_path_reporte_fotografico(self.servicio))
+        self.addCleanup(ruta.unlink)
+
+        libro = load_workbook(ruta)
+        self.addCleanup(libro.close)
+        hoja = libro["Fotografias"]
+        celda = next(celda for fila in hoja for celda in fila if celda.value == f"Nota: {evidencia.nota.strip()}")
+        self.assertTrue(celda.font.bold)
+        self.assertTrue(celda.alignment.wrap_text)
+        self.assertGreater(hoja.row_dimensions[celda.row].height, 30)
