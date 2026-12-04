@@ -1,6 +1,6 @@
 {% extends "dashboard_admin/base.html" %}
 {% load humanize %}
-{% load custom_filters %}
+{% load custom_filters static %}
 
 {% block title %}Órdenes de Compra Facturación{% endblock %}
 
@@ -273,7 +273,7 @@
     </thead>
 
     {# ====== TBOBY con lógica corregida ====== #}
-    <tbody class="text-center">
+    <tbody id="listado-resultados" class="text-center">
       {% for servicio in pagina %}
 
         {# 1) Mostrar OCs NO FACTURADAS si existen #}
@@ -441,7 +441,7 @@
 <!-- Selector cantidad -->
 <form method="get" class="mt-4 flex items-center gap-2">
   <label for="cantidad" class="text-sm font-medium text-gray-700">Mostrar:</label>
-  <select name="cantidad" id="cantidad" onchange="this.form.submit()" class="border rounded-lg px-3 py-1">
+  <select name="cantidad" id="cantidad" onchange="this.form.requestSubmit()" class="border rounded-lg px-3 py-1">
    <option value="5"   {% if cantidad == '5' %}selected{% endif %}>5</option>
     <option value="10"  {% if cantidad == '10' %}selected{% endif %}>10</option>
     <option value="20"  {% if cantidad == '20' %}selected{% endif %}>20</option>
@@ -456,16 +456,18 @@
   <input type="hidden" name="estado" value="{{ filtros.estado }}">
 </form>
 
+<p id="listado-estado-filtro" role="status" class="mt-2 text-sm text-red-700 empty:hidden"></p>
+
 <!-- Paginación -->
-<div class="mt-4 flex justify-center gap-2 text-sm">
+<div id="listado-paginacion" class="mt-4 flex justify-center gap-2 text-sm">
   {% if pagina.has_previous %}
-    <a href="?page=1&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">« Primero</a>
-    <a href="?page={{ pagina.previous_page_number }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">‹ Anterior</a>
+    <a href="{% querystring page=1 %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">« Primero</a>
+    <a href="{% querystring page=pagina.previous_page_number %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">‹ Anterior</a>
   {% endif %}
   <span class="px-3 py-1">Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
   {% if pagina.has_next %}
-    <a href="?page={{ pagina.next_page_number }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Siguiente ›</a>
-    <a href="?page={{ pagina.paginator.num_pages }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Último »</a>
+    <a href="{% querystring page=pagina.next_page_number %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Siguiente ›</a>
+    <a href="{% querystring page=pagina.paginator.num_pages %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Último »</a>
   {% endif %}
 </div>
 
@@ -475,22 +477,7 @@ document.getElementById('select-all').addEventListener('change', function() {
 });
 </script>
 
-<script>
-(function () {
-  const form = document.getElementById('form-filtros');
-  if (!form) return;
-  const inputs = form.querySelectorAll('input[type="text"]');
-  const selects = form.querySelectorAll('select');
-  let t;
-  const submitDebounced = () => { clearTimeout(t); t = setTimeout(() => form.requestSubmit(), 400); };
-  inputs.forEach(el => {
-    el.addEventListener('input', submitDebounced);
-    el.addEventListener('change', submitDebounced);
-    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); form.requestSubmit(); }});
-  });
-  selects.forEach(el => el.addEventListener('change', submitDebounced));
-})();
-</script>
+<script src="{% static 'js/filtros-listado-facturacion.js' %}" defer></script>
 <script>
 /* === Mantener scroll horizontal en "Órdenes de Compra Facturación" === */
 (function () {
@@ -528,9 +515,6 @@ document.getElementById('select-all').addEventListener('change', function() {
     if (box) saveX(box.scrollLeft);
   });
 
-  // Por si el contenedor se re-renderiza
-  const mo = new MutationObserver(() => setTimeout(restore, 0));
-  mo.observe(document.body, { childList: true, subtree: true });
 })();
 </script>
 
@@ -651,6 +635,10 @@ document.getElementById('select-all').addEventListener('change', function() {
   // Inicializar
   bindToggles();
   applyVisibility();
+  document.getElementById("listado-resultados").addEventListener("listado:actualizado", () => {
+    document.getElementById("select-all").checked = false;
+    applyVisibility();
+  });
   bindOutsideClickToClose();
 })();
 </script>

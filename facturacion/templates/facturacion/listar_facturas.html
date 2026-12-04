@@ -1,6 +1,6 @@
 {% extends "dashboard_admin/base.html" %}
 {% load humanize %}
-{% load custom_filters %}
+{% load custom_filters static %}
 
 {% block title %}Lista de Facturación{% endblock %}
 
@@ -111,7 +111,7 @@
     </div>
 
     <div class="w-full sm:w-56">
-      <label class="text-xs text-gray-600">Estado</label>
+      <label class="text-xs text-gray-600">Estado del servicio</label>
       <select name="estado"
               class="border rounded-lg px-3 py-2 w-full">
         <option value="">Todos los estados</option>
@@ -306,14 +306,14 @@
         <th class="p-2">ACCIONES</th>
       </tr>
     </thead>
-    <tbody class="text-center">
+    <tbody id="listado-resultados" class="text-center">
       {% for factura in pagina %}
       <tr class="border-t">
         <!-- Servicio -->
         <td class="p-2 font-mono">DU{{ factura.orden_compra.du.du }}</td>
         <td class="p-2">{{ factura.orden_compra.du.id_claro }}</td>
         <td class="p-2">{{ factura.orden_compra.du.id_new }}</td>
- <td class="p-2">{{ factura.mes_produccion|default:"—" }}</td>
+ <td class="p-2">{% if factura.mes_produccion %}{{ factura.mes_produccion }}{% else %}{{ factura.orden_compra.du.mes_produccion|default:"—" }}{% endif %}</td>
         <td class="p-2 text-xs whitespace-pre-line break-words min-w-[200px] max-w-[400px]">{{ factura.orden_compra.du.detalle_tarea }}</td>
         <td class="p-2">
           {% for user in factura.orden_compra.du.trabajadores_asignados.all %}
@@ -437,7 +437,7 @@
 <!-- Selector cantidad (idéntico al listar supervisor) -->
 <form method="get" class="mt-4 flex items-center gap-2">
   <label for="cantidad" class="text-sm font-medium text-gray-700">Mostrar:</label>
-  <select name="cantidad" id="cantidad" onchange="this.form.submit()" class="border rounded-lg px-3 py-1">
+  <select name="cantidad" id="cantidad" onchange="this.form.requestSubmit()" class="border rounded-lg px-3 py-1">
     <option value="5"   {% if cantidad == '5' %}selected{% endif %}>5</option>
     <option value="10"  {% if cantidad == '10' %}selected{% endif %}>10</option>
     <option value="20"  {% if cantidad == '20' %}selected{% endif %}>20</option>
@@ -453,16 +453,18 @@
   <input type="hidden" name="estado" value="{{ filtros.estado }}">
 </form>
 
+<p id="listado-estado-filtro" role="status" class="mt-2 text-sm text-red-700 empty:hidden"></p>
+
 <!-- Paginación -->
-<div class="mt-4 flex justify-center gap-2 text-sm">
+<div id="listado-paginacion" class="mt-4 flex justify-center gap-2 text-sm">
   {% if pagina.has_previous %}
-    <a href="?page=1&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">« Primero</a>
-    <a href="?page={{ pagina.previous_page_number }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">‹ Anterior</a>
+    <a href="{% querystring page=1 %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">« Primero</a>
+    <a href="{% querystring page=pagina.previous_page_number %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">‹ Anterior</a>
   {% endif %}
   <span class="px-3 py-1">Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
   {% if pagina.has_next %}
-    <a href="?page={{ pagina.next_page_number }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Siguiente ›</a>
-    <a href="?page={{ pagina.paginator.num_pages }}&cantidad={{ cantidad }}&id_claro={{ id_claro }}&id_new={{ id_new }}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Último »</a>
+    <a href="{% querystring page=pagina.next_page_number %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Siguiente ›</a>
+    <a href="{% querystring page=pagina.paginator.num_pages %}" class="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Último »</a>
   {% endif %}
 </div>
 
@@ -479,96 +481,8 @@ function mostrarToast(mensaje) {
 }
 </script>
 
-<script>
-(function () {
-  const form = document.getElementById('form-filtros');
-  if (!form) return;
+<script src="{% static 'js/filtros-listado-facturacion.js' %}" defer></script>
 
-  const inputs = form.querySelectorAll('input[type="text"]');
-  const selects = form.querySelectorAll('select');
-
-  let timer;
-  const submitDebounced = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => form.requestSubmit(), 500);
-  };
-
-  inputs.forEach(el => {
-    el.addEventListener('input', submitDebounced);
-    el.addEventListener('change', submitDebounced);
-    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); form.requestSubmit(); }});
-  });
-
-  selects.forEach(el => el.addEventListener('change', () => form.requestSubmit()));
-})();
-</script>
-<script>
-(function () {
-  const form = document.getElementById('form-filtros');
-  if (!form) return;
-
-  const inputs  = form.querySelectorAll('input[type="text"]');
-  const selects = form.querySelectorAll('select');
-
-  const KEY = 'fact_filtros_focus';
-
-  function rememberCaret(el) {
-    try {
-      const pos = (typeof el.selectionStart === 'number') ? el.selectionStart : (el.value || '').length;
-      sessionStorage.setItem(KEY, JSON.stringify({ name: el.name, pos }));
-    } catch (_) {}
-  }
-
-  function restoreCaret() {
-    try {
-      const data = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-      if (!data) return;
-      const el = form.elements[data.name];
-      if (!el) return;
-      el.focus({ preventScroll: true });
-      const len = (el.value || '').length;
-      const p = Math.min((data.pos ?? len), len);
-      if (typeof el.setSelectionRange === 'function') el.setSelectionRange(p, p);
-    } catch (_) {}
-  }
-
-  function ensureCantidadHidden() {
-    if (!form.querySelector('input[name="cantidad"]')) {
-      const sel = document.getElementById('cantidad');
-      if (sel) {
-        const h = document.createElement('input');
-        h.type = 'hidden'; h.name = 'cantidad'; h.value = sel.value;
-        form.appendChild(h);
-      }
-    }
-  }
-
-  let t;
-  function submitDebounced(el) {
-    rememberCaret(el);
-    ensureCantidadHidden();
-    clearTimeout(t);
-    t = setTimeout(() => form.requestSubmit(), 450);
-  }
-
-  inputs.forEach(el => {
-    el.addEventListener('input',  () => submitDebounced(el));
-    el.addEventListener('change', () => submitDebounced(el));
-    el.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); submitDebounced(el); }
-    });
-  });
-
-  selects.forEach(el => el.addEventListener('change', () => {
-    rememberCaret(el);
-    ensureCantidadHidden();
-    form.requestSubmit();
-  }));
-
-  window.addEventListener('DOMContentLoaded', restoreCaret);
-})();
-</script>
- 
 <script>
 /* === Mantener scroll horizontal en "Lista de Facturación" === */
 (function () {
@@ -611,10 +525,6 @@ function mostrarToast(mensaje) {
     const box = getBox();
     if (box) saveX(box.scrollLeft);
   });
-
-  // 3) Si el contenedor se re-renderiza por cualquier motivo, reintentar
-  const mo = new MutationObserver(() => setTimeout(restore, 0));
-  mo.observe(document.body, { childList: true, subtree: true });
 })();
 </script>
 
@@ -735,6 +645,7 @@ function mostrarToast(mensaje) {
   // Inicializar
   bindToggles();
   applyVisibility();
+  table.addEventListener("listado:actualizado", applyVisibility);
   bindOutsideClickToClose();
 })();
 </script>

@@ -622,7 +622,7 @@ def exportar_ordenes_compra_excel(request):
 @rol_requerido('facturacion', 'admin')
 def listar_facturas(request):
     # Traer solo facturas existentes, no órdenes vacías
-    facturas = FacturaOC.objects.select_related("orden_compra__du")
+    facturas = FacturaOC.objects.select_related("orden_compra__du").order_by("-pk")
 
     # Filtros dinámicos (raw para mantener lo que escribe el usuario en el input)
     du_raw = (request.GET.get("du", "") or "").strip()
@@ -647,7 +647,12 @@ def listar_facturas(request):
         facturas = facturas.filter(orden_compra__du__id_new__icontains=id_new)
     if mes_produccion:
         facturas = facturas.filter(
-            orden_compra__du__mes_produccion__icontains=mes_produccion)
+            Q(mes_produccion__icontains=mes_produccion)
+            | (
+                (Q(mes_produccion__isnull=True) | Q(mes_produccion=""))
+                & Q(orden_compra__du__mes_produccion__icontains=mes_produccion)
+            )
+        )
     if estado:
         facturas = facturas.filter(orden_compra__du__estado=estado)
 
