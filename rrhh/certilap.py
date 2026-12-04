@@ -102,44 +102,57 @@ def _tiene_huella(contenido, documento, huellas_verificadas):
     return False
 
 
-def _agregar_copia_con_huella(destino, documento, trabajador_id):
-    if not (settings.RRHH_REGISTRO_HUELLA_HABILITADO and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA):
-        raise ValueError("el registro de huellas está desactivado.")
+def _huella_vigente(trabajador_id, titular):
     registro = RegistroHuellaLaboral.objects.filter(
         trabajador_id=trabajador_id, revocado_en__isnull=True, vence_el__gte=timezone.localdate(),
     ).first()
     if not registro:
-        raise ValueError("falta una huella vigente para completar la copia de Certilap.")
+        raise ValueError(f"falta una huella vigente del {titular}.")
+    return leer_huella_laboral(registro)
+
+
+def _agregar_copia_con_huella(destino, documento, trabajador_id, representante_id):
+    if not (settings.RRHH_REGISTRO_HUELLA_HABILITADO and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA):
+        raise ValueError("el registro de huellas está desactivado.")
+    huella_trabajador = _huella_vigente(trabajador_id, "trabajador")
+    if not representante_id:
+        raise ValueError("vincula la cuenta del representante en Firma del representante legal.")
+    huella_representante = _huella_vigente(representante_id, "representante legal")
 
     pagina = documento[-1]
-    _, trabajador = _recuadros_firma(pagina)
     imagenes = [fitz.Rect(imagen["bbox"]) for imagen in pagina.get_image_info()]
-    marcas = [caja for caja in imagenes if (caja & trabajador).get_area() >= caja.get_area() * 0.8]
-    if len(marcas) > 1:
-        raise ValueError("el PDF ya tiene varias imágenes en la zona de firma y requiere revisión.")
+    pendientes = []
+    for (zona, huella, etiqueta) in zip(
+        _recuadros_firma(pagina),
+        (huella_representante, huella_trabajador),
+        ("Representante legal", "Trabajador"),
+    ):
+        marcas = [caja for caja in imagenes if caja.get_area() and (caja & zona).get_area() >= caja.get_area() * 0.8]
+        if len(marcas) > 1:
+            raise ValueError(f"el PDF ya tiene varias imágenes en la zona de firma de {etiqueta.lower()} y requiere revisión.")
 
-    limite_izquierdo = trabajador.x0 + trabajador.width * 0.65 + 3
-    if marcas:
-        limite_izquierdo = max(limite_izquierdo, marcas[0].x1 + 4)
-    espacio = fitz.Rect(limite_izquierdo, trabajador.y1 - 40, trabajador.x1, trabajador.y1 - 10)
-    cabe_al_lado = espacio.width >= 18 and not any(
-        espacio.intersects(caja) for caja in imagenes if caja not in marcas
-    )
-    huella = leer_huella_laboral(registro)
-    if cabe_al_lado:
-        pagina.insert_image(espacio, stream=huella)
+        limite_izquierdo = zona.x0 + zona.width * 0.65 + 3
+        if marcas:
+            limite_izquierdo = max(limite_izquierdo, marcas[0].x1 + 4)
+        espacio = fitz.Rect(limite_izquierdo, zona.y1 - 40, zona.x1, zona.y1 - 10)
+        if espacio.width >= 18 and not any(espacio.intersects(caja) for caja in imagenes):
+            pagina.insert_image(espacio, stream=huella)
+        else:
+            pendientes.append((zona.x0, huella, etiqueta))
+
     if documento.page_count > 1:
         destino.insert_pdf(documento, to_page=documento.page_count - 2)
     caja = pagina.rect
-    copia = destino.new_page(width=caja.width, height=caja.height + (24 if cabe_al_lado else 54))
+    copia = destino.new_page(width=caja.width, height=caja.height + (76 if pendientes else 24))
     copia.show_pdf_page(fitz.Rect(0, 0, caja.width, caja.height), documento, documento.page_count - 1)
-    if not cabe_al_lado:
-        copia.insert_image(fitz.Rect(caja.width - 52, caja.height + 8, caja.width - 12, caja.height + 46), stream=huella)
     copia.insert_text(
         (12, caja.height + 14),
-        "Copia para Certilap: huella incorporada después de la firma.",
+        "Copia para Certilap: huellas incorporadas después de la firma.",
         fontsize=8,
     )
+    for x, huella, etiqueta in pendientes:
+        copia.insert_text((x, caja.height + 28), etiqueta, fontsize=8)
+        copia.insert_image(fitz.Rect(x, caja.height + 33, x + 36, caja.height + 70), stream=huella)
 
 
 def generar_paquete(mes, anio, trabajadores):
@@ -187,7 +200,7 @@ def generar_paquete(mes, anio, trabajadores):
                             contenido, documento, huellas_por_origen.get((f"liquidacion:{liquidacion.pk}", trabajador.pk), ()),
                         ):
                             try:
-                                _agregar_copia_con_huella(destino, documento, trabajador.pk)
+                                _agregar_copia_con_huella(destino, documento, trabajador.pk, firma.representante_id if firma else None)
                             except ValueError as error:
                                 errores.append(f"{nombre}: {error}")
                             except (ValidationError, InvalidToken, BotoCoreError, ClientError, OSError):
