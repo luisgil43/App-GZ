@@ -3,8 +3,6 @@ from calendar import monthrange
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from tempfile import SpooledTemporaryFile
-from zipfile import ZIP_STORED, ZipFile
 
 import fitz
 from botocore.exceptions import BotoCoreError, ClientError
@@ -155,7 +153,7 @@ def _agregar_copia_con_huella(destino, documento, trabajador_id, representante_i
         copia.insert_image(fitz.Rect(x, caja.height + 33, x + 36, caja.height + 70), stream=huella)
 
 
-def generar_paquete(mes, anio, trabajadores):
+def generar_documentos(mes, anio, trabajadores):
     liquidaciones = {
         item.tecnico_id: item for item in Liquidacion.objects.filter(
             mes=mes, año=anio, tecnico__in=trabajadores,
@@ -223,17 +221,11 @@ def generar_paquete(mes, anio, trabajadores):
             return None, ["No se pudo usar la firma del representante o el sello en la declaración."]
 
         periodo = f"{anio}-{mes:02d}"
-        salida = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
-        try:
-            with ZipFile(salida, "w", compression=ZIP_STORED) as paquete:
-                paquete.writestr(f"Liquidaciones sin firmar {periodo}.pdf", originales.tobytes(garbage=3, deflate=True))
-                nombre_comprobantes = (
-                    "Liquidaciones con huella para Certilap" if incluye_copias else "Comprobantes firmados con huella"
-                )
-                paquete.writestr(f"{nombre_comprobantes} {periodo}.pdf", comprobantes.tobytes(garbage=3, deflate=True))
-                paquete.writestr(f"Declaracion jurada SITES {periodo}.pdf", declaracion)
-        except Exception:
-            salida.close()
-            raise
-        salida.seek(0)
-        return salida, []
+        nombre_comprobantes = (
+            "Liquidaciones con huella para Certilap" if incluye_copias else "Comprobantes firmados con huella"
+        )
+        return {
+            f"Liquidaciones sin firmar {periodo}.pdf": originales.tobytes(garbage=3, deflate=True),
+            f"{nombre_comprobantes} {periodo}.pdf": comprobantes.tobytes(garbage=3, deflate=True),
+            f"Declaracion jurada SITES {periodo}.pdf": declaracion,
+        }, []

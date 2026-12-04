@@ -1,15 +1,17 @@
+from uuid import uuid4
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
-from django.http import FileResponse
+from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from usuarios.decoradores import rol_requerido
 
-from .certilap import MESES, generar_paquete
+from .certilap import MESES, generar_documentos
 
 
 class CertilapForm(forms.Form):
@@ -40,6 +42,24 @@ class CertilapForm(forms.Form):
             self.fields[campo].widget.attrs["class"] = "block w-full rounded-xl border border-slate-300 bg-white px-3 py-2"
 
 
+def _respuesta_documentos(documentos):
+    separador = uuid4().hex
+
+    def partes():
+        for nombre, pdf in documentos.items():
+            yield (
+                f'--{separador}\r\nContent-Disposition: form-data; name="documentos"; filename="{nombre}"\r\n'
+                'Content-Type: application/pdf\r\n\r\n'
+            ).encode("ascii")
+            yield pdf
+            yield b"\r\n"
+        yield f"--{separador}--\r\n".encode("ascii")
+
+    respuesta = StreamingHttpResponse(partes(), content_type=f"multipart/form-data; boundary={separador}")
+    respuesta["Cache-Control"] = "private, no-store"
+    return respuesta
+
+
 @login_required
 @rol_requerido("admin", "rrhh")
 @require_http_methods(["GET", "POST"])
@@ -49,14 +69,18 @@ def certilap(request):
         request.POST if request.method == "POST" else None,
         initial={"mes": hoy.month, "anio": hoy.year},
     )
-    errores = []
-    if request.method == "POST" and form.is_valid():
-        mes = form.cleaned_data["mes"]
-        anio = form.cleaned_data["anio"]
-        paquete, errores = generar_paquete(mes, anio, list(form.cleaned_data["trabajadores"]))
-        if paquete is not None:
-            respuesta = FileResponse(paquete, as_attachment=True, filename=f"Certilap-{anio}-{mes:02d}.zip")
-            respuesta["Cache-Control"] = "private, no-store"
-            return respuesta
+    if request.method == "POST":
+        if not form.is_valid():
+            errores = [
+                f"{form[campo].label}: {mensaje}" if campo != "__all__" else mensaje
+                for campo, mensajes in form.errors.items() for mensaje in mensajes
+            ]
+        else:
+            documentos, errores = generar_documentos(
+                form.cleaned_data["mes"], form.cleaned_data["anio"], list(form.cleaned_data["trabajadores"]),
+            )
+            if documentos:
+                return _respuesta_documentos(documentos)
+        return JsonResponse({"errores": errores}, status=400, headers={"Cache-Control": "private, no-store"})
 
-    return render(request, "rrhh/certilap.html", {"form": form, "errores": errores})
+    return render(request, "rrhh/certilap.html", {"form": form})
