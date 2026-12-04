@@ -70,8 +70,9 @@ class CertilapTests(TestCase):
 
             self.assertContains(self.client.get(url), "Trabajadores a certificar")
             datos = {"mes": 2, "anio": 2028, "confirmar": "on"}
-            incompleto = self.client.post(url, {**datos, "trabajadores": [trabajadores[2].pk]})
-            self.assertContains(incompleto, "no tiene huella verificable")
+            with override_settings(RRHH_REGISTRO_HUELLA_HABILITADO=True, RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA=True):
+                incompleto = self.client.post(url, {**datos, "trabajadores": [trabajadores[2].pk]})
+            self.assertContains(incompleto, "falta una huella vigente")
             completo = self.client.post(url, {**datos, "trabajadores": [t.pk for t in trabajadores[:2]]})
             self.assertEqual(completo.status_code, 200)
             self.assertIn("no-store", completo["Cache-Control"])

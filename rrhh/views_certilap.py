@@ -25,7 +25,8 @@ class CertilapForm(forms.Form):
         label=(
             "Confirmo que, en el período seleccionado, la empresa no tuvo trabajadores "
             "prestando servicios de forma permanente y exclusiva para SITES Chile S.A. "
-            "y que cuento con autorización del representante legal para usar su firma en esta declaración."
+            "y que cuento con autorización del representante legal para usar su firma en esta declaración. "
+            "Confirmo también que cuento con autorización para compartir con Certilap las huellas que incluya el paquete."
         ),
     )
 
@@ -33,6 +34,7 @@ class CertilapForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["trabajadores"].queryset = get_user_model().objects.filter(
             Q(roles__nombre="usuario") | Q(liquidacion__isnull=False),
+            is_active=True,
         ).distinct().order_by("first_name", "last_name", "pk")
         for campo in ("mes", "anio"):
             self.fields[campo].widget.attrs["class"] = "block w-full rounded-xl border border-slate-300 bg-white px-3 py-2"

@@ -7,6 +7,11 @@ from tempfile import SpooledTemporaryFile
 from zipfile import ZIP_STORED, ZipFile
 
 import fitz
+from botocore.exceptions import BotoCoreError, ClientError
+from cryptography.fernet import InvalidToken
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.utils import timezone
 from reportlab.lib.enums import TA_JUSTIFY
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -15,9 +20,11 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph
 
 from liquidaciones.models import Liquidacion
+from liquidaciones.views import _recuadros_firma
 from usuarios.models import FirmaRepresentanteLegal
 
-from .models import EntregaDocumentacionLaboral
+from .models import EntregaDocumentacionLaboral, RegistroHuellaLaboral
+from .views_huella import leer_huella_laboral
 
 logger = logging.getLogger(__name__)
 MESES = (
@@ -95,6 +102,46 @@ def _tiene_huella(contenido, documento, huellas_verificadas):
     return False
 
 
+def _agregar_copia_con_huella(destino, documento, trabajador_id):
+    if not (settings.RRHH_REGISTRO_HUELLA_HABILITADO and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA):
+        raise ValueError("el registro de huellas está desactivado.")
+    registro = RegistroHuellaLaboral.objects.filter(
+        trabajador_id=trabajador_id, revocado_en__isnull=True, vence_el__gte=timezone.localdate(),
+    ).first()
+    if not registro:
+        raise ValueError("falta una huella vigente para completar la copia de Certilap.")
+
+    pagina = documento[-1]
+    _, trabajador = _recuadros_firma(pagina)
+    imagenes = [fitz.Rect(imagen["bbox"]) for imagen in pagina.get_image_info()]
+    marcas = [caja for caja in imagenes if (caja & trabajador).get_area() >= caja.get_area() * 0.8]
+    if len(marcas) > 1:
+        raise ValueError("el PDF ya tiene varias imágenes en la zona de firma y requiere revisión.")
+
+    limite_izquierdo = trabajador.x0 + trabajador.width * 0.65 + 3
+    if marcas:
+        limite_izquierdo = max(limite_izquierdo, marcas[0].x1 + 4)
+    espacio = fitz.Rect(limite_izquierdo, trabajador.y1 - 40, trabajador.x1, trabajador.y1 - 10)
+    cabe_al_lado = espacio.width >= 18 and not any(
+        espacio.intersects(caja) for caja in imagenes if caja not in marcas
+    )
+    huella = leer_huella_laboral(registro)
+    if cabe_al_lado:
+        pagina.insert_image(espacio, stream=huella)
+    if documento.page_count > 1:
+        destino.insert_pdf(documento, to_page=documento.page_count - 2)
+    caja = pagina.rect
+    copia = destino.new_page(width=caja.width, height=caja.height + (24 if cabe_al_lado else 54))
+    copia.show_pdf_page(fitz.Rect(0, 0, caja.width, caja.height), documento, documento.page_count - 1)
+    if not cabe_al_lado:
+        copia.insert_image(fitz.Rect(caja.width - 52, caja.height + 8, caja.width - 12, caja.height + 46), stream=huella)
+    copia.insert_text(
+        (12, caja.height + 14),
+        "Copia para Certilap: huella incorporada después de la firma.",
+        fontsize=8,
+    )
+
+
 def generar_paquete(mes, anio, trabajadores):
     liquidaciones = {
         item.tecnico_id: item for item in Liquidacion.objects.filter(
@@ -116,6 +163,7 @@ def generar_paquete(mes, anio, trabajadores):
     for origen, trabajador_id, huella in entregas:
         huellas_por_origen.setdefault((origen, trabajador_id), set()).add(huella)
 
+    incluye_copias = False
     with fitz.open() as originales, fitz.open() as comprobantes:
         for trabajador in trabajadores:
             nombre = trabajador.get_full_name() or trabajador.username
@@ -138,7 +186,14 @@ def generar_paquete(mes, anio, trabajadores):
                         if destino is comprobantes and not _tiene_huella(
                             contenido, documento, huellas_por_origen.get((f"liquidacion:{liquidacion.pk}", trabajador.pk), ()),
                         ):
-                            errores.append(f"{nombre}: el comprobante firmado no tiene huella verificable.")
+                            try:
+                                _agregar_copia_con_huella(destino, documento, trabajador.pk)
+                            except ValueError as error:
+                                errores.append(f"{nombre}: {error}")
+                            except (ValidationError, InvalidToken, BotoCoreError, ClientError, OSError):
+                                errores.append(f"{nombre}: no se pudo abrir la huella registrada.")
+                            else:
+                                incluye_copias = True
                             continue
                         destino.insert_pdf(documento)
                 except (OSError, RuntimeError, ValueError, fitz.FileDataError):
@@ -159,7 +214,10 @@ def generar_paquete(mes, anio, trabajadores):
         try:
             with ZipFile(salida, "w", compression=ZIP_STORED) as paquete:
                 paquete.writestr(f"Liquidaciones sin firmar {periodo}.pdf", originales.tobytes(garbage=3, deflate=True))
-                paquete.writestr(f"Comprobantes firmados con huella {periodo}.pdf", comprobantes.tobytes(garbage=3, deflate=True))
+                nombre_comprobantes = (
+                    "Liquidaciones con huella para Certilap" if incluye_copias else "Comprobantes firmados con huella"
+                )
+                paquete.writestr(f"{nombre_comprobantes} {periodo}.pdf", comprobantes.tobytes(garbage=3, deflate=True))
                 paquete.writestr(f"Declaracion jurada SITES {periodo}.pdf", declaracion)
         except Exception:
             salida.close()
