@@ -1820,6 +1820,24 @@ def descargar_formato_sitios_excel(request):
     return response
 
 
+def _orden_meses_filtro_produccion(valores):
+    from planificacion.services.vinculacion_operaciones import interpretar_periodo_produccion
+
+    hoy = timezone.localdate()
+    actual = hoy.year * 12 + hoy.month
+
+    def clave(valor):
+        normalizado = normalizar_mes_produccion(valor)
+        periodo = interpretar_periodo_produccion(normalizado or valor)
+        if periodo is None:
+            return (2, 0, valor.casefold())
+        anio, mes = periodo
+        numero = anio * 12 + mes
+        return (0, -numero, valor.casefold()) if numero <= actual else (1, numero, valor.casefold())
+
+    return sorted(valores, key=clave)
+
+
 @login_required
 @rol_requerido("pm", "admin", "facturacion")
 def listar_servicios_pm(request):
@@ -2326,9 +2344,7 @@ def listar_servicios_pm(request):
                 or "(Vacías)"
             )
 
-        excel_global[col] = sorted(
-            vals,
-        )
+        excel_global[col] = _orden_meses_filtro_produccion(vals) if col == 3 else sorted(vals)
 
     excel_global_json = json.dumps(
         excel_global,
@@ -5244,7 +5260,7 @@ def listar_servicios_supervisor(request):
         except Exception:
             pass
 
-        return vals
+        return sorted(vals, key=lambda nombre: (nombre.casefold(), nombre))
 
     def asignados_label(servicio):
         vals = asignados_lista(servicio)
@@ -5428,6 +5444,13 @@ def listar_servicios_supervisor(request):
 
             values_set = {str(v).strip() for v in values if str(v).strip()}
 
+            if col == "8":
+                # Mantener válidos los enlaces guardados con el orden anterior.
+                values_set.update({
+                    ", ".join(sorted(valor.split(", "), key=lambda nombre: (nombre.casefold(), nombre)))
+                    for valor in values_set if ", " in valor
+                })
+
             if not values_set:
                 continue
 
@@ -5486,10 +5509,22 @@ def listar_servicios_supervisor(request):
             ):
                 vals.add(value or "(Vacías)")
 
-        excel_global[col] = sorted(
-            vals,
-            key=lambda x: str(x).lower(),
-        )
+        if col == 3:
+            excel_global[col] = _orden_meses_filtro_produccion(vals)
+        elif col == 9:
+            hoy = timezone.localdate()
+            fechas = {
+                valor: datetime.strptime(valor, "%d/%m/%Y %H:%M")
+                for valor in vals - {"—", "(Vacías)"}
+            }
+            recientes = sorted(
+                (valor for valor, fecha in fechas.items() if fecha.date() <= hoy),
+                key=fechas.get, reverse=True,
+            )
+            futuras = sorted((valor for valor, fecha in fechas.items() if fecha.date() > hoy), key=fechas.get)
+            excel_global[col] = recientes + futuras + sorted(vals - fechas.keys())
+        else:
+            excel_global[col] = sorted(vals, key=str.lower)
 
     excel_global_json = json.dumps(
         excel_global,

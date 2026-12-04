@@ -3254,7 +3254,8 @@ function syncFiltersWithUrl(){
 
   function renderOptions(key){
     const globalVals = getExcelGlobal();
-    const values = Array.from(globalVals[key] || []).sort((a,b) => String(a).localeCompare(String(b)));
+    const values = Array.from(globalVals[key] || []);
+    if (String(key) !== "3") values.sort((a, b) => String(a).localeCompare(String(b)));
     const selected = activeFilters[key];
 
     optionsBox.innerHTML = '';

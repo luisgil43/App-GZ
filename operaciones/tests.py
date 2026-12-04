@@ -324,12 +324,20 @@ class EntregableServicioTests(TestCase):
             pdf.assert_not_called()
 
             OrdenCompraFacturacion.objects.create(du=self.servicio, orden_compra="450001")
-            self.client.post(generar, HTTP_X_CSRFTOKEN=self.token)
+            respuesta = self.client.post(generar, HTTP_X_CSRFTOKEN=self.token, HTTP_ACCEPT="application/json")
+            self.assertEqual(respuesta.status_code, 409)
+            self.assertIn("posición de la OC", respuesta.json()["error"])
             pdf.assert_not_called()
 
             orden = self.servicio.ordenes_compra.get()
             OrdenCompraFacturacion.objects.filter(pk=orden.pk).update(pos="10", precio_unitario=12, monto=24)
-            self.assertEqual(self.client.post(generar, HTTP_X_CSRFTOKEN=self.token).status_code, 302)
+            respuesta = self.client.post(generar, HTTP_X_CSRFTOKEN=self.token, HTTP_ACCEPT="application/json")
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertEqual(respuesta.json()["descarga"], descargar)
+            self.assertRedirects(
+                self.client.post(generar, HTTP_X_CSRFTOKEN=self.token), descargar,
+                fetch_redirect_response=False,
+            )
             self.servicio.refresh_from_db()
             self.assertEqual(self.servicio.estado, "aprobado_supervisor")
             self.assertTrue(self.servicio.acta_aceptacion_pdf)

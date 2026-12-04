@@ -1730,7 +1730,8 @@
 
   function renderOptions(key){
     const globalVals = getExcelGlobal();
-    const values = Array.from(globalVals[key] || []).sort((a,b) => String(a).localeCompare(String(b)));
+    const values = Array.from(globalVals[key] || []);
+    if (!["3", "9"].includes(String(key))) values.sort((a, b) => String(a).localeCompare(String(b)));
     const selected = activeFilters[key];
     seleccionManual = false;
 

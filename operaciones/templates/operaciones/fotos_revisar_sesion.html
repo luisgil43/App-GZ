@@ -51,7 +51,7 @@
           Descargar acta PDF
         </a>
       {% else %}
-        <form action="{% url 'operaciones:generar_acta_proyecto' s.pk %}" method="post">
+        <form id="generar-acta-pdf" action="{% url 'operaciones:generar_acta_proyecto' s.pk %}" method="post">
           {% csrf_token %}
           <button class="inline-flex items-center rounded bg-emerald-600 px-4 py-2 text-white shadow hover:bg-emerald-700">
             Generar acta PDF
@@ -102,10 +102,11 @@
   {% endif %}
 </div>
 
-{% if acta_disponible and faltantes_acta %}
-  <p class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-    Acta pendiente. Falta {{ faltantes_acta|join:", " }}.
+{% if acta_disponible and not acta_vigente %}
+  <p id="estado-generar-acta" role="status" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" {% if not faltantes_acta %}hidden{% endif %}>
+    {% if faltantes_acta %}Acta pendiente. Falta {{ faltantes_acta|join:", " }}.{% endif %}
   </p>
+  <script src="{% static 'js/generar-acta-pdf.js' %}" defer></script>
 {% endif %}
 
 {% if reporte_listo %}

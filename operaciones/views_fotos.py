@@ -4118,27 +4118,34 @@ def generar_acta_preview(request, servicio_id: int):
 def generar_acta_proyecto(request, servicio_id: int):
     servicio = get_object_or_404(ServicioCotizado.objects.select_for_update(), pk=servicio_id)
     revision = reverse("operaciones:fotos_revisar_sesion", args=[servicio.pk])
-    if servicio.estado not in ESTADOS_ACTA:
-        messages.error(request, "El acta no está disponible para este estado.")
+    quiere_json = "application/json" in request.headers.get("Accept", "")
+
+    def responder_error(mensaje, status):
+        if quiere_json:
+            return JsonResponse({"error": mensaje}, status=status)
+        messages.warning(request, mensaje)
         return redirect(revision)
+
+    if servicio.estado not in ESTADOS_ACTA:
+        return responder_error("El acta no está disponible para este estado.", 409)
 
     orden, faltantes = _orden_para_acta(servicio)
     if faltantes:
-        messages.warning(request, f"Acta pendiente. Falta: {', '.join(faltantes)}.")
-        return redirect(revision)
+        return responder_error(f"Acta pendiente. Falta: {', '.join(faltantes)}.", 409)
 
     try:
         _guardar_acta_con_oc(servicio, orden)
     except Exception:
-        messages.error(request, "No se pudo generar el acta. Intenta nuevamente.")
-        return redirect(revision)
+        return responder_error("No se pudo generar el acta. Intenta nuevamente.", 500)
 
     ServicioCotizado.objects.filter(pk=servicio.pk).update(
         acta_aceptacion_pdf=servicio.acta_aceptacion_pdf.name,
         acta_huella_oc=servicio.acta_huella_oc,
     )
-    messages.success(request, "Acta generada. Ya puedes descargarla.")
-    return redirect(revision)
+    descarga = reverse("operaciones:generar_acta_preview", args=[servicio.pk])
+    if quiere_json:
+        return JsonResponse({"descarga": descarga})
+    return redirect(descarga)
 
 
 def _bytes_acta_aceptacion(servicio, orden) -> bytes:
