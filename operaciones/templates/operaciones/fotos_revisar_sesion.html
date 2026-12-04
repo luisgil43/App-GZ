@@ -337,7 +337,7 @@
 
             <article id="admin-requisito-{{ requisito.id }}"
                      data-titulo="{{ requisito.titulo }}"
-                     class="admin-requisito rounded-lg border p-3 sm:p-4
+                     class="admin-requisito scroll-mt-24 rounded-lg border p-3 sm:p-4
                             {% if requisito.completada %}border-green-200{% else %}border-red-200{% endif %}">
 
               <div class="flex flex-wrap items-start justify-between gap-2">
@@ -362,22 +362,36 @@
               </div>
 
               {% if puede_cargar_foto %}
-                <details class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-                  <summary class="cursor-pointer font-semibold text-sky-800">Agregar foto</summary>
-                  <form method="post" enctype="multipart/form-data" class="mt-2 flex flex-wrap items-end gap-3">
+                <details class="mt-3 rounded-xl border border-sky-200 bg-sky-50/50 text-sm">
+                  <summary class="cursor-pointer rounded-xl px-4 py-3 font-semibold text-sky-900 hover:bg-sky-100/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600">
+                    Agregar foto
+                  </summary>
+                  <form method="post" enctype="multipart/form-data" class="border-t border-sky-200 p-4">
                     {% csrf_token %}
                     <input type="hidden" name="accion" value="cargar_foto_requerimiento">
                     <input type="hidden" name="requisito_id" value="{{ requisito.id }}">
                     <input type="hidden" name="next" value="{{ next_url }}">
-                    <label class="block">
-                      <span class="block font-medium">Foto</span>
-                      <input type="file" name="foto" accept="image/jpeg,image/png,image/webp" required>
-                    </label>
-                    <label class="block">
-                      <span class="block font-medium">Nota (opcional)</span>
-                      <input name="nota" maxlength="3000" class="rounded border border-slate-300 bg-white px-2 py-1">
-                    </label>
-                    <button class="rounded bg-sky-800 px-3 py-1.5 font-semibold text-white">Subir foto</button>
+                    <div class="grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+                      <div class="min-w-0">
+                        <label for="revision-foto-{{ requisito.id }}" class="mb-1.5 block font-medium text-slate-800">Archivo de imagen</label>
+                        <input id="revision-foto-{{ requisito.id }}" type="file" name="foto"
+                               accept="image/jpeg,image/png,image/webp" required
+                               aria-describedby="revision-foto-ayuda-{{ requisito.id }}"
+                               class="block w-full cursor-pointer rounded-lg border border-dashed border-sky-300 bg-white p-2 text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-sky-100 file:px-3 file:py-2 file:font-semibold file:text-sky-900 hover:file:bg-sky-200">
+                        <p id="revision-foto-ayuda-{{ requisito.id }}" class="mt-1.5 text-xs text-slate-600">JPG, PNG o WEBP · Hasta 15 MB</p>
+                      </div>
+                      <div class="min-w-0">
+                        <label for="revision-nota-{{ requisito.id }}" class="mb-1.5 block font-medium text-slate-800">
+                          Nota <span class="font-normal text-slate-600">(opcional)</span>
+                        </label>
+                        <textarea id="revision-nota-{{ requisito.id }}" name="nota" maxlength="3000" rows="2"
+                                  placeholder="Ej. Vista desde el acceso principal"
+                                  class="block w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></textarea>
+                      </div>
+                    </div>
+                    <button type="submit" class="mt-4 w-full rounded-lg bg-sky-800 px-4 py-2.5 font-semibold text-white hover:bg-sky-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 sm:w-auto">
+                      Subir foto
+                    </button>
                   </form>
                 </details>
               {% endif %}
@@ -421,8 +435,7 @@
   </a>
 
 {# Botón X / candado #}
-{% if request.user.is_superuser or request.user.es_supervisor %}
-  {% if s.estado == 'en_revision_supervisor' or s.estado == 'en_progreso' or s.estado == 'rechazado_supervisor' %}
+{% if puede_borrar_evidencia or item.foto.cargada_por_id and puede_cargar_foto %}
     <button type="button"
             class="absolute top-2 right-2 z-30 w-8 h-8 rounded-full flex items-center justify-center
                    bg-red-600/90 hover:bg-red-700 text-white text-sm shadow"
@@ -431,10 +444,6 @@
             data-action="{% url 'operaciones:fotos_borrar_evidencia_supervisor' item.foto.id %}?next={{ next_url|default:''|urlencode }}">
       ✕
     </button>
-  {% else %}
-    <span class="absolute top-2 right-2 z-20 w-8 h-8 rounded-full bg-gray-300 text-white text-sm grid place-items-center"
-          title="Bloqueado">🔒</span>
-  {% endif %}
 {% else %}
   <span class="absolute top-2 right-2 z-20 w-8 h-8 rounded-full bg-gray-300 text-white text-sm grid place-items-center"
         title="Bloqueado">🔒</span>
@@ -552,8 +561,7 @@
   </a>
 
 {# Botón X / candado #}
-{% if request.user.is_superuser or request.user.es_supervisor %}
-  {% if s.estado == 'en_revision_supervisor' or s.estado == 'en_progreso' or s.estado == 'rechazado_supervisor' %}
+{% if puede_borrar_evidencia or item.foto.cargada_por_id and puede_cargar_foto %}
     <button type="button"
             class="absolute top-2 right-2 z-30 w-8 h-8 rounded-full flex items-center justify-center
                    bg-red-600/90 hover:bg-red-700 text-white text-sm shadow"
@@ -562,10 +570,6 @@
             data-action="{% url 'operaciones:fotos_borrar_evidencia_supervisor' item.foto.id %}?next={{ next_url|default:''|urlencode }}">
       ✕
     </button>
-  {% else %}
-    <span class="absolute top-2 right-2 z-20 w-8 h-8 rounded-full bg-gray-300 text-white text-sm grid place-items-center"
-          title="Bloqueado">🔒</span>
-  {% endif %}
 {% else %}
   <span class="absolute top-2 right-2 z-20 w-8 h-8 rounded-full bg-gray-300 text-white text-sm grid place-items-center"
         title="Bloqueado">🔒</span>
@@ -828,6 +832,12 @@ document.addEventListener("DOMContentLoaded", function () {
     etapa.open = guardadas.includes(etapa.dataset.etapa);
     etapa.addEventListener("toggle", guardarEtapas);
   });
+
+  const requisitoSubido = document.getElementById(window.location.hash.slice(1));
+  if (requisitoSubido?.matches(".admin-requisito")) {
+    requisitoSubido.closest("details.admin-etapa").open = true;
+    requestAnimationFrame(() => requisitoSubido.scrollIntoView({block: "start"}));
+  }
 
   function filtrarRequerimientos() {
     const consulta = normalizar(buscar.value);

@@ -169,7 +169,9 @@ class ConfigurarRequerimientosTests(TestCase):
             content_type="application/x-www-form-urlencoded",
         )
 
-    def test_supervisor_y_om_cargan_evidencia_sin_ser_tecnicos(self):
+    def test_revision_permite_cargar_y_borrar_evidencias_sin_ser_tecnico(self):
+        self.servicio.estado = "aprobado_pendiente"
+        self.servicio.save(update_fields=["estado"])
         requisito = RequisitoFoto.objects.create(
             tecnico_sesion=self.asignaciones[0], titulo="Foto de acceso", etapa="antes",
         )
@@ -180,7 +182,7 @@ class ConfigurarRequerimientosTests(TestCase):
         with TemporaryDirectory() as carpeta, patch.object(
             EvidenciaFoto._meta.get_field("imagen"), "storage", FileSystemStorage(location=carpeta),
         ):
-            for nombre_rol in ("supervisor", "om"):
+            for nombre_rol in ("supervisor", "om", "admin"):
                 rol, _ = Rol.objects.get_or_create(nombre=nombre_rol)
                 operador = get_user_model().objects.create_user(username=f"carga_revision_{nombre_rol}")
                 operador.roles.add(rol)
@@ -191,13 +193,20 @@ class ConfigurarRequerimientosTests(TestCase):
                     "foto": SimpleUploadedFile("foto.png", foto.getvalue(), content_type="image/png"),
                 })
                 self.assertEqual(respuesta.status_code, 302)
+                self.assertTrue(respuesta.url.endswith(f"#admin-requisito-{requisito.pk}"))
                 evidencia = EvidenciaFoto.objects.get(cargada_por=operador)
                 self.assertEqual(evidencia.requisito_id, requisito.pk)
                 self.assertFalse(self.servicio.trabajadores_asignados.filter(pk=operador.pk).exists())
-            self.assertEqual(requisito.evidencias.count(), 2)
-            revision = self.client.get(url)
-            self.assertContains(revision, "Apoyo desde revisión")
-            self.assertContains(revision, "Cargada desde revisión por")
+                borrar_url = reverse("operaciones:fotos_borrar_evidencia_supervisor", args=[evidencia.pk])
+                revision = self.client.get(url)
+                self.assertContains(revision, "Apoyo desde revisión")
+                self.assertContains(revision, "Cargada desde revisión por")
+                self.assertContains(revision, f'data-action="{borrar_url}?')
+                borrado = self.client.post(
+                    borrar_url, {"csrfmiddlewaretoken": self.token}, HTTP_ACCEPT="application/json",
+                )
+                self.assertEqual(borrado.status_code, 200)
+                self.assertFalse(EvidenciaFoto.objects.filter(pk=evidencia.pk).exists())
 
     def test_prepara_requerimientos_antes_de_asignar(self):
         from operaciones.views_fotos import _get_or_create_sesion

@@ -58,6 +58,7 @@ from .models import (EntregableServicio, EvidenciaFoto, PerfilRequerimientoEntre
 logger = logging.getLogger(__name__)
 
 ESTADOS_NOTA_TECNICO = {"asignado", "en_progreso", "rechazado_supervisor"}
+ESTADOS_BORRADO_EVIDENCIA = {"en_revision_supervisor", "en_progreso", "rechazado_supervisor"}
 ESTADOS_NOTA_CERRADA = {"aprobado_supervisor", "aprobado_pm", "finalizado"}
 ESTADOS_ACTA = {
     "en_progreso", "en_revision_supervisor", "rechazado_supervisor",
@@ -2925,7 +2926,7 @@ def borrar_evidencia_foto(request, ev_id: int):
 
 
 @login_required
-@rol_requerido('supervisor', 'admin', 'pm')
+@rol_requerido('supervisor', 'admin', 'pm', 'om')
 def borrar_evidencia_supervisor(request, ev_id: int):
     solicita_json = "application/json" in request.headers.get("Accept", "")
     ev = get_object_or_404(EvidenciaFoto, pk=ev_id)
@@ -2937,9 +2938,14 @@ def borrar_evidencia_supervisor(request, ev_id: int):
     ):
         revision += "?" + urlencode({"next": siguiente})
 
-    ESTADOS_PERMITIDOS = {'en_revision_supervisor',
-                          'en_progreso', 'rechazado_supervisor'}
-    if servicio.estado not in ESTADOS_PERMITIDOS:
+    foto_revision_editable = (
+        ev.cargada_por_id is not None and servicio.estado not in ESTADOS_NOTA_CERRADA
+    )
+    puede_borrar_evidencia = (
+        servicio.estado in ESTADOS_BORRADO_EVIDENCIA
+        and (request.user.es_supervisor or request.user.es_admin_general or request.user.es_pm)
+    )
+    if not (foto_revision_editable or puede_borrar_evidencia):
         if solicita_json:
             return JsonResponse({"error": "No se puede eliminar evidencias en el estado actual del proyecto."}, status=409)
         messages.warning(
@@ -3159,7 +3165,9 @@ def revisar_sesion_fotos(request, servicio_id):
 
     if request.method == "POST" and request.POST.get("accion") == "cargar_foto_requerimiento":
         _cargar_foto_desde_revision(request, servicio)
-        return redirect(f"{revisar_url}?{urlencode({'next': next_url})}")
+        requisito_id = request.POST.get("requisito_id", "")
+        ancla = f"#admin-requisito-{requisito_id}" if re.fullmatch(r"[0-9]{1,18}", requisito_id) else ""
+        return redirect(f"{revisar_url}?{urlencode({'next': next_url})}{ancla}")
 
     puede_agregar_referencia = bool(
         request.user.is_superuser or request.user.es_admin_general
@@ -3498,6 +3506,10 @@ def revisar_sesion_fotos(request, servicio_id):
         "operaciones/fotos_revisar_sesion.html",
         {
             "puede_agregar_referencia": puede_agregar_referencia,
+            "puede_borrar_evidencia": (
+                servicio.estado in ESTADOS_BORRADO_EVIDENCIA
+                and (request.user.es_supervisor or request.user.es_admin_general or request.user.es_pm)
+            ),
             "puede_cargar_foto": servicio.estado not in ESTADOS_NOTA_CERRADA,
             "fotos_sin_referencia": fotos_sin_referencia,
             "servicio": servicio,
