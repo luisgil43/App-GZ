@@ -23,9 +23,9 @@ from django.core.files import File
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
-from django.db.models import CharField, OuterRef, Q, Subquery, Value
+from django.db.models import CharField, Exists, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Cast, Concat
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.http import (FileResponse, Http404, HttpResponse,
                          HttpResponseBadRequest, JsonResponse)
 from django.shortcuts import get_object_or_404, redirect, render
@@ -39,10 +39,12 @@ from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django_select2.views import AutoResponseView
 from PIL import Image
 
+from liquidaciones.firmas import decodificar_firma_png
+from rrhh.views_huella import leer_huella_laboral
+
 from liquidaciones.forms import CargaMasivaLiquidacionesForm
 from liquidaciones.models import Liquidacion
 from rrhh.entrega_documental import MAX_BYTES_CORREO, programar_envio_liquidacion, registrar_ejemplar
-from cryptography.fernet import Fernet
 from rrhh.models import AutorizacionDocumentacionLaboral, EntregaDocumentacionLaboral, RegistroHuellaLaboral
 from usuarios.decoradores import rol_requerido
 from usuarios.models import CustomUser, FirmaRepresentanteLegal
@@ -50,8 +52,8 @@ from usuarios.models import CustomUser, FirmaRepresentanteLegal
 from usuarios.utils import crear_notificacion
 
 from . import views
-from .forms import CargaMasivaLiquidacionesForm, LiquidacionForm
-from .models import Liquidacion, ruta_archivo_firmado, ruta_archivo_sin_firmar
+from .forms import CargaMasivaLiquidacionesForm, LiquidacionForm, RectificarLiquidacionForm
+from .models import Liquidacion, RectificacionLiquidacion, ruta_archivo_firmado, ruta_archivo_sin_firmar
 from .utils_pdf import extraer_paginas_liquidaciones, rut_clave
 
 User = get_user_model()
@@ -64,12 +66,17 @@ def admin_lista_liquidaciones(request):
     try:
         # Base queryset
         qs = Liquidacion.objects.select_related('tecnico').order_by('-año', '-mes')
-        if settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA:
-            entregas = EntregaDocumentacionLaboral.objects.filter(
-                trabajador_id=OuterRef("tecnico_id"),
-                origen=Concat(Value("liquidacion:"), Cast(OuterRef("pk"), CharField())),
-            )
-            qs = qs.annotate(estado_entrega=Subquery(entregas.values("estado")[:1]))
+        entregas = EntregaDocumentacionLaboral.objects.filter(
+            trabajador_id=OuterRef("tecnico_id"),
+            origen=Concat(Value("liquidacion:"), Cast(OuterRef("pk"), CharField())),
+        )
+        revisiones = RectificacionLiquidacion.objects.filter(liquidacion_id=OuterRef("pk"))
+        qs = qs.annotate(fecha_rectificacion=Subquery(revisiones.values("fecha")[:1]))
+        qs = qs.annotate(
+            tiene_entregas=Exists(entregas),
+            estado_entrega=Subquery(entregas.values("estado")[:1]),
+            fecha_entrega_registrada=Subquery(entregas.values("registrada_en")[:1]),
+        )
 
         # === Filtros por GET ===
         nombre  = request.GET.get('nombre', '').strip()
@@ -108,6 +115,9 @@ def admin_lista_liquidaciones(request):
         pagina = paginator.get_page(page_number)
         for liquidacion in pagina:
             liquidacion.nombre_mes = MESES_ESPANOL.get(liquidacion.mes, liquidacion.mes)
+            if (liquidacion.fecha_rectificacion and liquidacion.fecha_entrega_registrada
+                    and liquidacion.fecha_entrega_registrada < liquidacion.fecha_rectificacion):
+                liquidacion.estado_entrega = None
 
         # Opciones para selects (todas las liquidaciones)
         meses = Liquidacion.objects.order_by('mes').values_list('mes', flat=True).distinct()
@@ -241,7 +251,7 @@ def _build_signature_rect(page, label_candidates, side='left'):
     page_w = page_rect.width
     page_h = page_rect.height
 
-    sig_height = 40          # alto de la firma
+    sig_height = 56          # alto de la firma
     margin_top = 10          # separación entre texto y firma
     extra_x = 20             # espacio lateral extra respecto al texto
 
@@ -270,24 +280,34 @@ def _build_signature_rect(page, label_candidates, side='left'):
     return fitz.Rect(x_left, y_top, x_right, y_bottom)
 
 
+def _recuadros_firma(pagina):
+    return (
+        _build_signature_rect(pagina, ["FIRMA DEL EMPLEADOR"], side="left"),
+        _build_signature_rect(pagina, ["FIRMA DEL TRABAJADOR"], side="right"),
+    )
+
+
+def _tiene_marcas_de_firma(pagina, recuadros):
+    for imagen in pagina.get_image_info():
+        caja = fitz.Rect(imagen["bbox"])
+        superficie = caja.get_area()
+        # Ignora imágenes que cubren toda la página, como un escaneo.
+        if superficie and any((caja & zona).get_area() >= superficie * 0.8 for zona in recuadros):
+            return True
+    return False
+
+
 def _estampar_firma_trabajador(page, espacio, firma, *, huella_registrada=None):
-    # Acerca el trazo a la línea conservando el límite inferior del recuadro.
-    firma_y0 = espacio.y0 + espacio.height * 0.25
     if huella_registrada is None:
-        page.insert_image(fitz.Rect(espacio.x0, firma_y0, espacio.x1, espacio.y1), stream=firma)
+        page.insert_image(espacio, stream=firma)
         return
 
-    # Ambas marcas ocupan el recuadro existente de la firma del trabajador.
     division = espacio.x0 + espacio.width * 0.65
-    alto_etiqueta = 10
-    recuadro_firma = fitz.Rect(espacio.x0, firma_y0, division - 3, espacio.y1)
-    recuadro_huella = fitz.Rect(division + 3, espacio.y0, espacio.x1, espacio.y1 - alto_etiqueta)
+    recuadro_firma = fitz.Rect(espacio.x0, espacio.y0, division - 3, espacio.y1)
+    recuadro_huella = fitz.Rect(division + 3, espacio.y1 - 40, espacio.x1, espacio.y1 - 10)
     page.insert_image(recuadro_firma, stream=firma)
     page.insert_image(recuadro_huella, stream=huella_registrada)
-    page.insert_textbox(
-        fitz.Rect(division + 1, espacio.y1 - alto_etiqueta, espacio.x1, espacio.y1),
-        "Huella registrada", fontsize=5, align=fitz.TEXT_ALIGN_CENTER,
-    )
+
 
 
 TEXTO_FIRMA_LIQUIDACION = (
@@ -329,6 +349,7 @@ def firmar_liquidacion(request, pk):
         identidad_documento = {
             "liquidacion": pk, "trabajador": usuario.pk, "consentimiento": consentimiento.pk,
             "sha256": sha256(contenido_original).hexdigest(),
+            "version_archivo": sha256(liquidacion.archivo_pdf_liquidacion.name.encode()).hexdigest(),
         }
         if settings.RRHH_REGISTRO_HUELLA_HABILITADO:
             registro_huella = RegistroHuellaLaboral.objects.filter(
@@ -352,6 +373,7 @@ def firmar_liquidacion(request, pk):
         return redirect('liquidaciones:registrar_firma')
 
     if request.method == 'POST':
+        etapa = 'leer PDF original'
         try:
             if not liquidacion.archivo_pdf_liquidacion or not liquidacion.archivo_pdf_liquidacion.name:
                 return HttpResponseBadRequest("No se encontró el PDF.")
@@ -362,10 +384,12 @@ def firmar_liquidacion(request, pk):
                     contenido_original = archivo.read()
             original_pdf = BytesIO(contenido_original)
 
+            etapa = "leer firma del trabajador"
             # 2. Firma del usuario
             with usuario.firma_digital.open('rb') as f:
                 firma_usuario_io = BytesIO(f.read())
 
+            etapa = "leer firma del representante legal"
             # 3. Firma del representante legal (desde modelo en Cloudinary)
             firma_representante = FirmaRepresentanteLegal.objects.order_by('-fecha_subida').first()
             if not firma_representante or not firma_representante.archivo:
@@ -377,6 +401,7 @@ def firmar_liquidacion(request, pk):
                 raise Exception("No se pudo descargar la firma del representante legal.")
             firma_representante_io = BytesIO(response.content)
 
+            etapa = "preparar imágenes de firma"
             # 4. Convertir firmas a PNG
             img_usuario = Image.open(firma_usuario_io).convert("RGBA")
             img_representante = Image.open(firma_representante_io).convert("RGBA")
@@ -389,43 +414,58 @@ def firmar_liquidacion(request, pk):
             img_representante.save(output_representante, format='PNG')
             output_representante.seek(0)
 
+            etapa = "abrir PDF para aplicar firmas"
             # 5. Insertar firmas en PDF (última página)
             doc = fitz.open(stream=original_pdf, filetype='pdf')
             page = doc[-1]
 
-            # Rectángulos de firmas ANCLADOS AL TEXTO
-            rect_empleador = _build_signature_rect(
-                page,
-                ["FIRMA DEL EMPLEADOR", "Firma del empleador"],
-                side='left'
-            )
-            rect_trabajador = _build_signature_rect(
-                page,
-                ["FIRMA DEL TRABAJADOR", "Firma del trabajador"],
-                side='right'
-            )
+            rect_empleador, rect_trabajador = _recuadros_firma(page)
+            if _tiene_marcas_de_firma(page, (rect_empleador, rect_trabajador)):
+                doc.close()
+                messages.error(request, "El PDF ya tiene marcas en la zona de firma. Pide a RR. HH. el ejemplar original sin firmar.")
+                return redirect("liquidaciones:listar")
 
-            # Firma del representante legal
-            page.insert_image(rect_empleador, stream=output_representante)
+            etapa = "consultar huella del representante legal"
+            registro_representante = None
+            representante_id = firma_representante.representante_id
+            if firma_trazable and settings.RRHH_REGISTRO_HUELLA_HABILITADO and representante_id:
+                registro_representante = RegistroHuellaLaboral.objects.filter(
+                    trabajador_id=representante_id, revocado_en__isnull=True,
+                    vence_el__gte=timezone.localdate(),
+                ).first()
 
-            # Firma del usuario
-            huella = None
-            if registro_huella:
-                cifrador = Fernet(settings.RRHH_HUELLA_CLAVE.encode("ascii"))
-                huella = cifrador.decrypt(bytes(registro_huella.imagen_cifrada))
-            _estampar_firma_trabajador(page, rect_trabajador, output_usuario, huella_registrada=huella)
+            etapa = "aplicar firmas y huellas al PDF"
+            for espacio, firma, registro in (
+                (rect_empleador, output_representante, registro_representante),
+                (rect_trabajador, output_usuario, registro_huella),
+            ):
+                huella = None
+                if registro:
+                    try:
+                        huella = leer_huella_laboral(registro)
+                    except ValidationError:
+                        messages.error(request, "La captura de huella no es legible. RR. HH. debe reemplazarla antes de firmar.")
+                        return redirect("liquidaciones:firmar_liquidacion", pk=pk)
+                _estampar_firma_trabajador(page, espacio, firma, huella_registrada=huella)
 
+            etapa = "generar PDF firmado"
             # 6. Guardar PDF firmado
             pdf_firmado_io = BytesIO()
-            doc.save(pdf_firmado_io)
+            doc.save(pdf_firmado_io, deflate=True)
             doc.close()
             pdf_firmado_io.seek(0)
 
             nombre_base = Path(liquidacion.archivo_pdf_liquidacion.name).name
             content = ContentFile(pdf_firmado_io.read())
             if firma_trazable:
+                etapa = "reservar liquidación para guardar la firma"
                 with transaction.atomic():
-                    actual = Liquidacion.objects.select_for_update().get(pk=pk, tecnico=usuario)
+                    liquidaciones = Liquidacion.objects.filter(pk=pk, tecnico=usuario)
+                    if connection.vendor == "sqlite":
+                        # SQLite ignora select_for_update. Adquiere el bloqueo de escritura
+                        # antes de leer, para evitar un fallo al escribir si otra petición se adelantó.
+                        liquidaciones.update(firmada=F("firmada"))
+                    actual = liquidaciones.select_for_update().get()
                     if actual.pdf_firmado or actual.archivo_pdf_liquidacion.name != liquidacion.archivo_pdf_liquidacion.name:
                         messages.error(request, "La liquidación cambió. Vuelve a revisar el ejemplar vigente.")
                         return redirect("liquidaciones:listar")
@@ -439,6 +479,17 @@ def firmar_liquidacion(request, pk):
                             f" Se incorporó la huella registrada en el registro {registro_huella.pk}, "
                             f"con autorización firmada en el ejemplar {registro_huella.respaldo_id}."
                         )
+                    if registro_representante:
+                        RegistroHuellaLaboral.objects.select_for_update().get(
+                            pk=registro_representante.pk, trabajador_id=representante_id,
+                            revocado_en__isnull=True, vence_el__gte=timezone.localdate(),
+                        )
+                        declaracion += (
+                            f" Se incorporó la huella del representante legal del registro "
+                            f"{registro_representante.pk}, con autorización en el ejemplar "
+                            f"{registro_representante.respaldo_id}."
+                        )
+                    etapa = "archivar ejemplar firmado"
                     entrega = registrar_ejemplar(
                         trabajador=usuario, responsable=usuario, origen=f"liquidacion:{pk}",
                         titulo="Liquidación de remuneraciones", archivo=content,
@@ -447,6 +498,7 @@ def firmar_liquidacion(request, pk):
                         consentimiento_requerido=identidad_documento["consentimiento"],
                     )
                     content.seek(0)
+                    etapa = "guardar copia firmada"
                     actual.pdf_firmado.save(nombre_base, content, save=False)
                     actual.firmada = True
                     actual.fecha_firma = now()
@@ -466,8 +518,15 @@ def firmar_liquidacion(request, pk):
 
         except Exception as e:
             if firma_trazable:
-                logger.warning("No se pudo completar la firma de la liquidación %s.", pk)
-                return HttpResponseBadRequest("No se pudo completar la firma. Vuelve a revisar el ejemplar o contacta a RR. HH.")
+                logger.warning(
+                    "No se pudo completar la firma de la liquidación %s. Etapa: %s. Error: %s. Código SQLite: %s.",
+                    pk, etapa, type(e).__name__, getattr(e.__cause__, "sqlite_errorname", None),
+                )
+                if isinstance(e, OperationalError) and getattr(e.__cause__, "sqlite_errorcode", 0) & 0xff in {5, 6}:
+                    messages.error(request, "El sistema está ocupado. Vuelve a intentar firmar la liquidación.")
+                    return redirect("liquidaciones:firmar_liquidacion", pk=pk)
+                messages.error(request, "No se pudo guardar la firma. Vuelve a intentarlo o contacta a RR. HH.")
+                return redirect("liquidaciones:firmar_liquidacion", pk=pk)
             logger.error(f"[firmar_liquidacion] Error: {e}")
             return HttpResponseBadRequest(f"Error al firmar: {e}")
 
@@ -503,18 +562,8 @@ def registrar_firma(request):
     if request.method == 'POST' and 'firma_digital' in request.POST:
         data_url = request.POST.get('firma_digital')
 
-        if not data_url:
-            messages.error(request, "No se recibió ninguna firma.")
-            return redirect(request.path)
-
         try:
-            if not data_url.startswith('data:image/png;base64,'):
-                raise ValueError("El formato de la firma no es PNG válido.")
-
-            # Decodificar imagen base64
-            formato, img_base64 = data_url.split(';base64,')
-            data = base64.b64decode(img_base64)
-            content = ContentFile(data)
+            content = ContentFile(decodificar_firma_png(data_url))
 
             nombre_archivo = f"firmas/usuario_{usuario.id}_firma.png"
 
@@ -528,6 +577,9 @@ def registrar_firma(request):
                 request, "Tu firma digital ha sido guardada correctamente.")
             return redirect(redireccion)
 
+        except ValidationError as error:
+            messages.error(request, error.message)
+            return redirect(request.get_full_path())
         except Exception as e:
             messages.error(
                 request,
@@ -647,8 +699,8 @@ def confirmar_reemplazo(request):
                 ).first()
 
                 if anterior:
-                    if settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA and anterior.pdf_firmado:
-                        messages.error(request, "La liquidación ya está firmada. Conserva el ejemplar y tramita una rectificación.")
+                    if _liquidacion_protegida(anterior):
+                        messages.error(request, "La liquidación tiene firma o historial. Usa Rectificar para conservar sus ejemplares.")
                         return redirect("liquidaciones:admin_lista")
                     # Intentar eliminar archivos sin usar storage.exists()
                     try:
@@ -786,11 +838,8 @@ def carga_masiva_liquidaciones(request):
                 no_asociadas.append(item_error)
                 continue
 
-            firmada_protegida = (
-                settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA
-                and Liquidacion.objects.filter(tecnico=usuario, mes=mes, año=año)
-                .exclude(pdf_firmado__isnull=True).exclude(pdf_firmado="").exists()
-            )
+            anterior = Liquidacion.objects.filter(tecnico=usuario, mes=mes, año=año).first()
+            firmada_protegida = anterior is not None and _liquidacion_protegida(anterior)
             if firmada_protegida or (ya_existe and modo == "solo_nuevas"):
                 no_asociadas.append({
                     "archivo": item["archivo"],
@@ -800,7 +849,7 @@ def carga_masiva_liquidaciones(request):
                     "mes": mes,
                     "año": año,
                     "motivo": (
-                        "Se conservó la liquidación firmada."
+                        "Se conservó la liquidación con firma o historial. Usa Rectificar para cargar una nueva versión."
                         if firmada_protegida
                         else "Ya existía liquidación para este trabajador y mes/año. Se mantuvo la anterior."
                     ),
@@ -1108,13 +1157,17 @@ def crear_liquidacion(request):
             messages.success(request, "Liquidación creada con éxito.")
             # return redirect('liquidaciones:lista_liquidaciones')
             return redirect('liquidaciones:admin_lista')
-        else:
-            print("🔴 Errores en el formulario:", form.errors)
     else:
         hoy = timezone.localdate()
         form = LiquidacionForm(initial={"mes": hoy.month, "año": hoy.year})
 
-    return render(request, 'liquidaciones/crear_liquidacion.html', {'form': form})
+    existente = None
+    if form.is_bound and form.non_field_errors():
+        datos = form.cleaned_data
+        existente = Liquidacion.objects.filter(
+            tecnico=datos.get("tecnico"), mes=datos.get("mes"), año=datos.get("año"),
+        ).first()
+    return render(request, 'liquidaciones/crear_liquidacion.html', {'form': form, 'existente': existente})
 
 
 @method_decorator(login_required, name='dispatch')
@@ -1136,14 +1189,95 @@ class UsuarioAutocomplete(AutoResponseView):
         return str(item.pk)
 
 
+def _liquidacion_protegida(liquidacion):
+    return bool(liquidacion.pdf_firmado or liquidacion.firmada or liquidacion.rectificaciones.exists()
+                or EntregaDocumentacionLaboral.objects.filter(
+                    trabajador_id=liquidacion.tecnico_id, origen=f"liquidacion:{liquidacion.pk}",
+                ).exists())
+
+
+def _identidad_rectificacion(liquidacion):
+    return sha256(repr((
+        liquidacion.archivo_pdf_liquidacion.name, liquidacion.pdf_firmado.name, liquidacion.fecha_firma,
+    )).encode()).hexdigest()
+
+
+@login_required
+@rol_requerido("admin", "rrhh")
+def rectificar_liquidacion(request, pk):
+    liquidacion = get_object_or_404(Liquidacion.objects.select_related("tecnico"), pk=pk)
+    form = RectificarLiquidacionForm(
+        request.POST if request.method == "POST" else None,
+        request.FILES if request.method == "POST" else None,
+        initial={"version": _identidad_rectificacion(liquidacion)},
+    )
+    if request.method == "POST" and form.is_valid():
+        corregido = form.cleaned_data["archivo"]
+        with fitz.open(stream=corregido.read(), filetype="pdf") as documento:
+            pagina = documento[-1]
+            if _tiene_marcas_de_firma(pagina, _recuadros_firma(pagina)):
+                form.add_error("archivo", "Este PDF ya tiene imágenes en la zona de firma. Adjunta el original sin firmas ni huellas.")
+        corregido.seek(0)
+
+    if request.method == "POST" and form.is_valid():
+        archivo = None
+        try:
+            with transaction.atomic():
+                filas = Liquidacion.objects.filter(pk=pk)
+                if connection.vendor == "sqlite":
+                    filas.update(firmada=F("firmada"))
+                vigente = filas.select_for_update().get()
+                if form.cleaned_data["version"] != _identidad_rectificacion(vigente):
+                    messages.error(request, "La liquidación cambió. Revisa la versión actual antes de rectificar.")
+                    return redirect("liquidaciones:rectificar", pk=pk)
+
+                RectificacionLiquidacion.objects.create(
+                    liquidacion=vigente, responsable=request.user, motivo=form.cleaned_data["motivo"],
+                    pdf_original=vigente.archivo_pdf_liquidacion.name or "",
+                    pdf_firmado=vigente.pdf_firmado.name or "", fecha_firma=vigente.fecha_firma,
+                )
+                archivo = vigente.archivo_pdf_liquidacion
+                archivo.save(f"rectificada-{uuid.uuid4().hex}.pdf", form.cleaned_data["archivo"], save=False)
+                # El guardado habitual elimina los archivos reemplazados. Aquí quedan en el historial.
+                filas.update(archivo_pdf_liquidacion=archivo.name, pdf_firmado=None, fecha_firma=None, firmada=False)
+                crear_notificacion(
+                    usuario=vigente.tecnico, tipo="info", url=reverse("liquidaciones:listar"),
+                    mensaje="Tienes una liquidación corregida disponible para revisar y firmar.",
+                )
+        except Exception:
+            if archivo and archivo._committed and archivo.name != liquidacion.archivo_pdf_liquidacion.name:
+                try:
+                    archivo.delete(save=False)
+                except Exception:
+                    logger.warning("No se pudo retirar el archivo temporal de la rectificación %s.", pk)
+            logger.exception("No se pudo rectificar la liquidación %s.", pk)
+            form.add_error(None, "No se pudo guardar la rectificación. Intenta nuevamente.")
+        else:
+            messages.success(request, "Liquidación rectificada. El nuevo ejemplar está disponible para el trabajador.")
+            return redirect("liquidaciones:admin_lista")
+    return render(request, "liquidaciones/rectificar.html", {"form": form, "liquidacion": liquidacion})
+
+
+@login_required
+@rol_requerido("admin", "rrhh")
+def descargar_rectificacion(request, pk, tipo):
+    rectificacion = get_object_or_404(RectificacionLiquidacion, pk=pk)
+    archivo = {"original": rectificacion.pdf_original, "firmado": rectificacion.pdf_firmado}.get(tipo)
+    if not archivo:
+        raise Http404
+    respuesta = FileResponse(archivo.open("rb"), as_attachment=True, filename=f"liquidacion-anterior-{tipo}.pdf")
+    respuesta["Cache-Control"] = "private, no-store"
+    return respuesta
+
+
 @login_required
 @rol_requerido('admin', 'pm', 'rrhh', 'facturacion')
 def eliminar_liquidacion(request, pk):
     liquidacion = get_object_or_404(Liquidacion, pk=pk)
 
     if request.method == "POST":
-        if settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA and liquidacion.pdf_firmado:
-            messages.error(request, "La liquidación firmada debe conservarse.")
+        if _liquidacion_protegida(liquidacion):
+            messages.error(request, "La liquidación tiene firma o historial. Usa Rectificar para conservar sus ejemplares.")
             return redirect("liquidaciones:admin_lista")
         liquidacion.delete()
         messages.success(request, "Liquidación eliminada correctamente.")
@@ -1156,8 +1290,8 @@ def eliminar_liquidacion(request, pk):
 @rol_requerido('admin', 'pm', 'rrhh', 'facturacion')
 def editar_liquidacion(request, pk):
     liquidacion = get_object_or_404(Liquidacion, pk=pk)
-    if settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA and liquidacion.pdf_firmado:
-        messages.error(request, "La liquidación ya está firmada. Conserva el ejemplar y tramita una rectificación.")
+    if _liquidacion_protegida(liquidacion):
+        messages.error(request, "La liquidación tiene firma o historial. Usa Rectificar para conservar sus ejemplares.")
         return redirect("liquidaciones:admin_lista")
     antigua_ruta_pdf = (
         liquidacion.archivo_pdf_liquidacion.name if liquidacion.archivo_pdf_liquidacion else None

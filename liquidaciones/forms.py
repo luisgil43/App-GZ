@@ -112,3 +112,24 @@ class CargaMasivaLiquidacionesForm(forms.Form):
     """
     # Si más adelante quieres opciones (ej: modo por defecto), se agregan aquí.
     pass
+
+class RectificarLiquidacionForm(forms.Form):
+    version = forms.CharField(widget=forms.HiddenInput)
+    archivo = forms.FileField(label="PDF corregido")
+    motivo = forms.CharField(label="Motivo de la rectificación", max_length=500, widget=forms.Textarea(attrs={"rows": 3}))
+
+    def clean_archivo(self):
+        import fitz
+        from rrhh.entrega_documental import MAX_BYTES_CORREO
+
+        archivo = self.cleaned_data["archivo"]
+        if archivo.size > MAX_BYTES_CORREO:
+            raise forms.ValidationError("El PDF supera los 15 MB.")
+        try:
+            with fitz.open(stream=archivo.read(), filetype="pdf") as documento:
+                if not documento.is_pdf or documento.needs_pass or not documento.page_count:
+                    raise ValueError
+        except (ValueError, RuntimeError):
+            raise forms.ValidationError("Adjunta un PDF válido, sin contraseña.") from None
+        archivo.seek(0)
+        return archivo

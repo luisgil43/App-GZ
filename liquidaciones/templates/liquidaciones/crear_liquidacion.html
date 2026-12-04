@@ -8,15 +8,22 @@
   <form method="post" enctype="multipart/form-data" class="space-y-5 [&_label]:mb-1 [&_label]:block [&_label]:text-sm [&_label]:font-semibold [&_input]:border [&_select]:border">
     {% csrf_token %}
     {{ form.media }}
-    {{ form.non_field_errors }}
+    {% if existente %}
+      <div role="alert" class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+        <p>Ya existe una liquidación para este trabajador y período.</p>
+        {% if request.user.es_admin_general or request.user.es_rrhh %}
+          <a href="{% url 'liquidaciones:rectificar' existente.pk %}" class="mt-2 inline-block font-semibold underline">Cargar PDF corregido</a>
+        {% endif %}
+      </div>
+    {% endif %}
 
-    {% if form.errors %}
+    {% if form.errors and not existente %}
     <div class="bg-red-100 border border-red-300 text-red-700 p-4 rounded-xl mb-6">
       <strong>Se encontraron errores en el formulario:</strong>
       <ul class="list-disc pl-5 mt-2 text-sm">
         {% for field, errors in form.errors.items %}
           {% for error in errors %}
-            <li><strong>{{ field|capfirst }}:</strong> {{ error }}</li>
+            <li>{% if field != "__all__" %}<strong>{{ field|capfirst }}:</strong> {% endif %}{{ error }}</li>
           {% endfor %}
         {% endfor %}
       </ul>

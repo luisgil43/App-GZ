@@ -1,0 +1,91 @@
+  <section class="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <div>
+      <h2 class="font-semibold text-slate-900">Dibujar firma</h2>
+      <p class="mt-1 text-sm text-slate-600" id="firma-ayuda">Traza la firma en el recuadro con el dedo o el ratón.</p>
+    </div>
+    <div class="overflow-hidden rounded-lg border border-slate-300 bg-slate-50" style="max-width: 420px">
+      <canvas id="canvas" class="block w-full touch-none" style="height: 240px" aria-label="Recuadro para dibujar la firma" aria-describedby="firma-ayuda firma-error"></canvas>
+    </div>
+    <form method="post" id="firmaForm">
+      {% csrf_token %}
+      <input type="hidden" name="firma_digital" id="firmaInput">
+      <p id="firma-error" role="alert" hidden class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">Dibuja tu firma en el recuadro antes de guardarla.</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" class="rounded-lg bg-sky-800 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-900">Guardar firma</button>
+        <button type="button" onclick="limpiarFirma()" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Limpiar</button>
+      </div>
+    </form>
+  </section>
+<script>
+  const canvas = document.getElementById('canvas');
+  const errorFirma = document.getElementById('firma-error');
+  const firmaInput = document.getElementById('firmaInput');
+  const ctx = canvas.getContext('2d');
+  let dibujando = false;
+
+  function ajustarCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+  }
+
+  window.addEventListener('resize', ajustarCanvas);
+  window.addEventListener('load', ajustarCanvas);
+
+  canvas.addEventListener('mousedown', e => {
+    dibujando = true;
+    ctx.beginPath();
+    ctx.moveTo(e.offsetX, e.offsetY);
+  });
+
+  canvas.addEventListener('mousemove', e => {
+    if (dibujando) {
+      ctx.lineTo(e.offsetX, e.offsetY);
+      ctx.stroke();
+      errorFirma.hidden = true;
+    }
+  });
+
+  canvas.addEventListener('mouseup', () => dibujando = false);
+  canvas.addEventListener('mouseleave', () => dibujando = false);
+
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.beginPath();
+    ctx.moveTo(touch.clientX - rect.left, touch.clientY - rect.top);
+    dibujando = true;
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (!dibujando) return;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.lineTo(touch.clientX - rect.left, touch.clientY - rect.top);
+    ctx.stroke();
+    errorFirma.hidden = true;
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', () => dibujando = false);
+
+  function limpiarFirma() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    errorFirma.hidden = true;
+  }
+
+  document.getElementById('firmaForm').addEventListener('submit', evento => {
+    if (evento.submitter?.value === 'vincular') return;
+    const pixeles = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const tieneTrazo = pixeles.some((valor, indice) => indice % 4 === 3 && valor > 0);
+    if (!tieneTrazo) {
+      evento.preventDefault();
+      errorFirma.hidden = false;
+      return;
+    }
+    firmaInput.value = canvas.toDataURL('image/png');
+  });
+</script>

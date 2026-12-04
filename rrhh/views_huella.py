@@ -1,6 +1,9 @@
 from io import BytesIO
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
+from django.core.files.base import ContentFile
+from django.http import Http404, HttpResponse
+from botocore.exceptions import BotoCoreError, ClientError
 from django import forms
 from django.conf import settings
 from django.contrib import messages
@@ -82,10 +85,51 @@ class RegistroHuellaForm(forms.Form):
                 if imagen.format not in {"PNG", "JPEG"} or imagen.width * imagen.height > 4_000_000:
                     raise ValueError
                 salida = BytesIO()
-                ImageOps.exif_transpose(imagen).convert("L").save(salida, format="PNG")
+                captura = ImageOps.exif_transpose(imagen).convert("RGBA")
+                fondo = Image.new("RGBA", captura.size, "white")
+                fondo.alpha_composite(captura)
+                gris = fondo.convert("L")
+                validar_contraste_huella(gris)
+                gris.save(salida, format="PNG")
         except (OSError, ValueError, Image.DecompressionBombError):
             raise forms.ValidationError("Selecciona una imagen PNG o JPG válida de hasta 4 megapíxeles.")
         return salida.getvalue()
+
+
+def validar_contraste_huella(imagen):
+    oscuro, claro = imagen.getextrema()
+    if claro - oscuro < 15:
+        raise forms.ValidationError("La imagen no muestra una huella visible. Adjunta una captura con contraste.")
+
+
+def leer_huella_laboral(registro):
+    if registro.archivo_cifrado:
+        with registro.archivo_cifrado.open("rb") as archivo:
+            cifrado = archivo.read()
+    else:
+        cifrado = bytes(registro.imagen_cifrada)
+    contenido = Fernet(settings.RRHH_HUELLA_CLAVE.encode("ascii")).decrypt(cifrado)
+    with Image.open(BytesIO(contenido)) as imagen:
+        validar_contraste_huella(imagen.convert("L"))
+    return contenido
+
+
+@login_required
+@rol_requerido("admin", "rrhh")
+@never_cache
+@require_http_methods(["GET"])
+def vista_previa_huella(request, trabajador_id):
+    if not (settings.RRHH_REGISTRO_HUELLA_HABILITADO and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA):
+        raise Http404
+    registro = get_object_or_404(
+        RegistroHuellaLaboral, trabajador_id=trabajador_id,
+        revocado_en__isnull=True, vence_el__gte=timezone.localdate(),
+    )
+    try:
+        contenido = leer_huella_laboral(registro)
+    except (forms.ValidationError, InvalidToken, OSError, ValueError, BotoCoreError, ClientError):
+        raise Http404 from None
+    return HttpResponse(contenido, content_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
 
 
 @login_required
@@ -112,7 +156,17 @@ def registrar_huella(request, trabajador_id):
     destino = reverse("rrhh:registrar_huella", args=[trabajador.pk])
     if (request.method == "POST" and habilitado and request.POST.get("accion") == "revocar"
             and request.POST.get("confirmo_revocacion") == "on"):
-        if registros.update(imagen_cifrada=b"", revocado_en=timezone.now(), revocado_por=request.user):
+        with transaction.atomic():
+            registro = registros.select_for_update().first()
+            if registro:
+                archivo = registro.archivo_cifrado
+                registros.filter(pk=registro.pk).update(
+                    imagen_cifrada=b"", archivo_cifrado="",
+                    revocado_en=timezone.now(), revocado_por=request.user,
+                )
+                if archivo:
+                    transaction.on_commit(lambda: archivo.delete(save=False), robust=True)
+        if registro:
             messages.success(request, "Registro revocado y captura eliminada del registro activo.")
         return redirect(destino)
 
@@ -125,13 +179,17 @@ def registrar_huella(request, trabajador_id):
                 if registros.exists():
                     messages.info(request, "El trabajador ya tiene un registro activo.")
                 else:
-                    RegistroHuellaLaboral.objects.create(
+                    registro = RegistroHuellaLaboral(
                         trabajador=trabajador, registrado_por=request.user,
-                        respaldo=datos["respaldo"], imagen_cifrada=cifrador.encrypt(datos["imagen"]),
+                        respaldo=datos["respaldo"], imagen_cifrada=b"",
                         sistema_captura=datos["sistema_captura"], finalidad=FINALIDAD,
                         destinatarios=datos["destinatarios"], contacto_derechos=datos["contacto_derechos"],
                         vence_el=datos["vence_el"],
                     )
+                    registro.archivo_cifrado.save(
+                        "captura.enc", ContentFile(cifrador.encrypt(datos["imagen"])), save=False,
+                    )
+                    registro.save()
                     messages.success(request, "Huella registrada y cifrada.")
             return redirect(destino)
 

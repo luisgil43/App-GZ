@@ -5,93 +5,65 @@
 <main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
   {% url 'rrhh:listar_firmas' as volver_url %}
   {% include "rrhh/_encabezado_admin.html" with titulo="Firma del representante legal" volver_url=volver_url volver_texto="Volver al listado" %}
-  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-
-  <form method="post">
-    {% csrf_token %}
-    <div class="mb-6">
-      <label class="block text-sm font-medium text-gray-700 mb-2">Firma:</label>
-      <div class="w-full border border-gray-300 rounded-md bg-white overflow-hidden">
-        <canvas id="canvas" class="w-full h-[150px] touch-none"></canvas>
+  <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <label for="representante" class="block font-semibold text-slate-900">Representante legal</label>
+    <select id="representante" name="representante" form="firmaForm" required
+            class="w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+      <option value="">Selecciona una cuenta</option>
+      {% for usuario in usuarios_representante %}
+        <option value="{{ usuario.pk }}" {% if usuario.pk == representante.pk %}selected{% endif %}>
+          {{ usuario.get_full_name|default:usuario.username }} · {{ usuario.username }}
+        </option>
+      {% endfor %}
+    </select>
+    {% if firma_sin_vincular %}
+      <div>
+        <button type="submit" form="firmaForm" name="accion" value="vincular"
+                class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
+          Vincular firma existente
+        </button>
       </div>
-    </div>
+    {% endif %}
+  </section>
 
-    <input type="hidden" name="firma_digital" id="firma_digital">
+  {% include "liquidaciones/_recuadro_firma.html" %}
 
-    <div class="flex gap-4">
-      <button type="submit" onclick="guardarFirma()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg shadow">
-        Guardar Firma
-      </button>
-      <button type="button" onclick="limpiarFirma()" class="bg-gray-300 hover:bg-gray-400 text-gray-800 px-4 py-2 rounded-lg shadow">
-        Limpiar
-      </button>
+  <section class="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <h2 class="font-semibold text-slate-900">Firma y huella registradas</h2>
+    {% if representante %}
+      <p class="text-sm text-slate-600">{{ representante.get_full_name|default:representante.username }}</p>
+    {% endif %}
+    <div class="flex flex-wrap items-start gap-6">
+      <div class="space-y-2">
+        <h3 class="text-sm font-medium text-slate-700">Firma registrada</h3>
+        {% if firma_actual.archivo %}
+          <img src="{{ firma_actual.archivo.url }}" alt="Firma guardada del representante legal"
+               class="h-24 w-48 rounded border border-slate-200 bg-white p-2 object-contain">
+        {% else %}
+          <p class="text-sm text-slate-600">No hay una firma registrada.</p>
+        {% endif %}
+      </div>
+      {% if puede_gestionar_huella and representante %}
+        <div class="space-y-2">
+          <h3 class="text-sm font-medium text-slate-700">Huella registrada</h3>
+          {% if huella_vigente %}
+            <img src="{% url 'rrhh:vista_previa_huella' representante.pk %}" alt="Huella del representante"
+                 class="h-24 w-16 rounded border border-slate-200 bg-white p-1 object-contain"
+                 onerror="this.hidden = true; this.nextElementSibling.hidden = false">
+            <p hidden class="text-sm text-amber-800">Vista de huella no disponible.</p>
+          {% else %}
+            <p class="text-sm text-slate-600">No hay una huella vigente.</p>
+          {% endif %}
+          <a href="{% url 'rrhh:registrar_huella' representante.pk %}"
+             class="inline-flex rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
+            Gestionar huella del representante
+          </a>
+        </div>
+      {% endif %}
     </div>
-  </form>
-</div>
+    {% if puede_gestionar_huella and not representante %}
+      <p class="text-sm text-slate-600">Vincula la cuenta del representante para gestionar su huella.</p>
+    {% endif %}
+  </section>
 </main>
-
-<script>
-  const canvas = document.getElementById('canvas');
-  const firmaInput = document.getElementById('firma_digital');
-  const ctx = canvas.getContext('2d');
-  let dibujando = false;
-
-  // Ajusta el ancho del canvas al contenedor
-  function ajustarCanvas() {
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = 150;
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-  }
-
-  window.addEventListener('resize', ajustarCanvas);
-  window.addEventListener('load', ajustarCanvas);
-
-  // Eventos para mouse
-  canvas.addEventListener('mousedown', e => {
-    dibujando = true;
-    ctx.beginPath();
-    ctx.moveTo(e.offsetX, e.offsetY);
-  });
-
-  canvas.addEventListener('mousemove', e => {
-    if (dibujando) {
-      ctx.lineTo(e.offsetX, e.offsetY);
-      ctx.stroke();
-    }
-  });
-
-  canvas.addEventListener('mouseup', () => dibujando = false);
-  canvas.addEventListener('mouseleave', () => dibujando = false);
-
-  // Eventos para pantallas táctiles
-  canvas.addEventListener('touchstart', e => {
-    e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const touch = e.touches[0];
-    ctx.beginPath();
-    ctx.moveTo(touch.clientX - rect.left, touch.clientY - rect.top);
-    dibujando = true;
-  }, { passive: false });
-
-  canvas.addEventListener('touchmove', e => {
-    e.preventDefault();
-    if (!dibujando) return;
-    const rect = canvas.getBoundingClientRect();
-    const touch = e.touches[0];
-    ctx.lineTo(touch.clientX - rect.left, touch.clientY - rect.top);
-    ctx.stroke();
-  }, { passive: false });
-
-  canvas.addEventListener('touchend', () => dibujando = false);
-
-  function limpiarFirma() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
-
-  function guardarFirma() {
-    firmaInput.value = canvas.toDataURL('image/png');
-  }
-</script>
 {% endblock %}

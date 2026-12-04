@@ -770,6 +770,10 @@
                 </li>
               {% endif %}
 
+              {% if request.user.es_admin_general or request.user.es_rrhh %}
+                <li><a href="{% url 'rrhh:certilap' %}">Certilap</a></li>
+              {% endif %}
+
 {% if request.user.es_admin_general or request.user.es_rrhh or request.user.es_pm or request.user.es_supervisor %}
 
 

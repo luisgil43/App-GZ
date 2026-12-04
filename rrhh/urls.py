@@ -1,10 +1,11 @@
 from django.urls import include, path
 
-from . import views, views_alerta, views_consentimiento, views_entrega_documental, views_huella
+from . import views, views_alerta, views_certilap, views_consentimiento, views_entrega_documental, views_huella
 
 app_name = 'rrhh'
 
 urlpatterns = [
+    path("certilap/", views_certilap.certilap, name="certilap"),
     path("documentacion-laboral/entregas/contrato/<int:contrato_id>/",
          views_entrega_documental.entrega_contrato, name="entrega_contrato"),
     path("documentacion-laboral/entregas/liquidacion/<int:liquidacion_id>/",
@@ -213,6 +214,7 @@ urlpatterns = [
         name="rechazar_ficha_ingreso",
     ),
     path("firmas/", views.listar_firmas, name="listar_firmas"),
+    path("firmas/<int:trabajador_id>/huella/vista-previa/", views_huella.vista_previa_huella, name="vista_previa_huella"),
     path("firmas/<int:trabajador_id>/huella/", views_huella.registrar_huella, name="registrar_huella"),
     path("firmas/eliminar/<int:user_id>/", views.eliminar_firma, name="eliminar_firma"),
     path(

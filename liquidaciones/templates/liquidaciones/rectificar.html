@@ -1,0 +1,29 @@
+{% extends 'dashboard_admin/base.html' %}
+
+{% block dashboard_content %}
+<main class="mx-auto max-w-4xl space-y-5 px-3 py-6 sm:px-5">
+  {% url 'liquidaciones:admin_lista' as volver_url %}
+  {% include "rrhh/_encabezado_admin.html" with titulo="Rectificar liquidación" volver_url=volver_url volver_texto="Volver al listado" %}
+  <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <p class="font-semibold">{{ liquidacion.tecnico.get_full_name|default:liquidacion.tecnico.username }} · {{ liquidacion.mes|stringformat:"02d" }}/{{ liquidacion.año }}</p>
+    <p class="text-sm text-slate-600">El PDF anterior quedará en el historial y el corregido quedará disponible para que el trabajador lo revise y firme.</p>
+    <form method="post" enctype="multipart/form-data" class="space-y-4">
+      {% csrf_token %}
+      {{ form.version }}
+      {{ form.version.errors }}
+      {{ form.non_field_errors }}
+      <div class="space-y-2">
+        <label for="{{ form.archivo.id_for_label }}" class="block text-sm font-semibold">PDF corregido</label>
+        {% include "liquidaciones/_selector_pdf.html" with campo=form.archivo texto_boton="Adjuntar PDF" only %}
+        <div class="text-sm text-red-700">{{ form.archivo.errors }}</div>
+      </div>
+      <div class="space-y-2 [&_textarea]:w-full [&_textarea]:rounded-lg [&_textarea]:border [&_textarea]:p-2">
+        <label for="{{ form.motivo.id_for_label }}" class="block text-sm font-semibold">Motivo de la rectificación</label>
+        {{ form.motivo }}
+        <div class="text-sm text-red-700">{{ form.motivo.errors }}</div>
+      </div>
+      <button type="submit" class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Guardar rectificación</button>
+    </form>
+  </section>
+</main>
+{% endblock %}

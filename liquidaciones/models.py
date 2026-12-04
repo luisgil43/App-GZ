@@ -137,3 +137,16 @@ class UsuarioSelectWidget(ModelSelect2Widget):
 
     def get_result_value(self, obj):
         return str(obj.pk)
+
+
+class RectificacionLiquidacion(models.Model):
+    liquidacion = models.ForeignKey(Liquidacion, on_delete=models.PROTECT, related_name="rectificaciones")
+    responsable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    motivo = models.CharField(max_length=500)
+    fecha = models.DateTimeField(auto_now_add=True)
+    pdf_original = models.FileField(storage=cloudinary_storage, max_length=500, blank=True)
+    pdf_firmado = models.FileField(storage=cloudinary_storage, max_length=500, blank=True)
+    fecha_firma = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-fecha", "-pk")

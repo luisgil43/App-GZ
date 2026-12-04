@@ -50,6 +50,23 @@
       <button class="rounded-lg bg-sky-800 px-4 py-2 font-semibold text-white">Registrar y entregar ejemplar</button>
     </form>
   {% endif %}
+  {% if rectificaciones %}
+    <section class="space-y-3">
+      <h2 class="font-semibold">Liquidaciones reemplazadas</h2>
+      {% for revision in rectificaciones %}
+        <article class="space-y-2 rounded-xl border bg-white p-4 text-sm">
+          <p class="font-semibold">{{ revision.fecha|date:"d/m/Y H:i" }} · {{ revision.responsable.get_full_name|default:revision.responsable.username }}</p>
+          <p class="whitespace-pre-wrap">{{ revision.motivo }}</p>
+          {% if revision.pdf_original %}
+            <a class="mr-3 font-semibold text-sky-800" href="{% url 'liquidaciones:descargar_rectificacion' revision.pk 'original' %}">Descargar original anterior</a>
+          {% endif %}
+          {% if revision.pdf_firmado %}
+            <a class="font-semibold text-sky-800" href="{% url 'liquidaciones:descargar_rectificacion' revision.pk 'firmado' %}">Descargar firmado anterior</a>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </section>
+  {% endif %}
   <section class="space-y-3">
     <h2 class="font-semibold">Historial de entregas</h2>
     {% for entrega in entregas %}
@@ -66,7 +83,9 @@
             <p class="mt-1 break-all">Huella del ejemplar final {{ entrega.sha256 }}</p>
           </details>
         {% endif %}
-        {% if entrega.estado == "error" or entrega.estado == "pendiente" %}
+        {% if ultima_rectificacion and entrega.registrada_en < ultima_rectificacion.fecha %}
+          <p class="text-sm font-semibold text-slate-600">Ejemplar reemplazado</p>
+        {% elif entrega.estado == "error" or entrega.estado == "pendiente" %}
           <form method="post">
             {% csrf_token %}
             <input type="hidden" name="entrega_id" value="{{ entrega.pk }}">

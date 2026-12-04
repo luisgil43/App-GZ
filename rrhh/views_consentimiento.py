@@ -40,6 +40,10 @@ class AutorizarDocumentacionForm(forms.Form):
     codigo = forms.RegexField(
         regex=r"\A[0-9]{6}\Z", label="Código de verificación",
         widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "one-time-code"}),
+        error_messages={
+            "required": "Ingresa el código de verificación que te enviamos por correo.",
+            "invalid": "El código debe tener exactamente 6 dígitos. Revisa el correo e ingrésalo nuevamente.",
+        },
     )
     autorizo = forms.BooleanField(label="Autorizo expresamente la documentación laboral electrónica")
 

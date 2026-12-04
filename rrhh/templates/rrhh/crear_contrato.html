@@ -149,6 +149,7 @@
                 Fecha de inicio
               </label>
               {{ form.fecha_inicio }}
+              <p class="mt-1 text-xs text-slate-500">Para una renuncia, indica la fecha en que se hace efectiva.</p>
               {% if form.fecha_inicio.errors %}
                 <p class="mt-1 text-sm text-red-600">{{ form.fecha_inicio.errors.0 }}</p>
               {% endif %}
@@ -266,27 +267,69 @@
   </div>
 </div>
 
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+<style>
+  .flatpickr-calendar {
+    border-radius: .875rem;
+    box-shadow: 0 12px 35px rgb(15 23 42 / 18%);
+    overflow: hidden;
+  }
+
+  .flatpickr-day.selected,
+  .flatpickr-day.selected:hover,
+  .flatpickr-day.selected:focus {
+    border-color: #075985;
+    background: #075985;
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
 <script>
   const indefinidoCheckbox = document.getElementById('indefinido');
-  const fechaTerminoInput  = document.getElementById('id_fecha_termino');
+  const fechaInicioInput = document.getElementById('id_fecha_inicio');
+  const fechaTerminoInput = document.getElementById('id_fecha_termino');
+
+  function activarCalendario(campo) {
+    if (!window.flatpickr?.l10ns.es) return null;
+
+    return flatpickr(campo, {
+      locale: flatpickr.l10ns.es,
+      dateFormat: 'Y-m-d',
+      altInput: true,
+      altFormat: 'd/m/Y',
+      disableMobile: true,
+      onReady(_, __, calendario) {
+        const id = campo.id;
+        campo.id = id + '_valor';
+        calendario.altInput.id = id;
+        calendario.altInput.placeholder = 'dd/mm/aaaa';
+        for (const atributo of ['aria-invalid', 'aria-describedby']) {
+          if (campo.hasAttribute(atributo)) {
+            calendario.altInput.setAttribute(atributo, campo.getAttribute(atributo));
+          }
+        }
+      },
+    });
+  }
+
+  activarCalendario(fechaInicioInput);
+  const calendarioTermino = activarCalendario(fechaTerminoInput);
+  const fechaTerminoVisible = calendarioTermino?.altInput || fechaTerminoInput;
 
   function toggleFechaTermino() {
-    if (!fechaTerminoInput || !indefinidoCheckbox) return;
-
-    if (indefinidoCheckbox.checked) {
-      fechaTerminoInput.disabled = true;
+    const indefinido = indefinidoCheckbox.checked;
+    if (indefinido) {
+      calendarioTermino?.clear(false);
+      calendarioTermino?.close();
       fechaTerminoInput.value = '';
-      fechaTerminoInput.classList.add('bg-slate-100', 'text-slate-400');
-    } else {
-      fechaTerminoInput.disabled = false;
-      fechaTerminoInput.classList.remove('bg-slate-100', 'text-slate-400');
     }
+    fechaTerminoInput.disabled = indefinido;
+    fechaTerminoVisible.disabled = indefinido;
+    fechaTerminoVisible.classList.toggle('bg-slate-100', indefinido);
+    fechaTerminoVisible.classList.toggle('text-slate-400', indefinido);
   }
 
-  if (indefinidoCheckbox) {
-    indefinidoCheckbox.addEventListener('change', toggleFechaTermino);
-  }
-
-  window.addEventListener('DOMContentLoaded', toggleFechaTermino);
+  indefinidoCheckbox.addEventListener('change', toggleFechaTermino);
+  toggleFechaTermino();
 </script>
 {% endblock %}

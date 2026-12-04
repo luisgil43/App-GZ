@@ -218,7 +218,9 @@
 
                 <!-- Fecha término -->
                 <td class="px-4 py-3">
-                  {% if contrato.tipo_documento_laboral and contrato.tipo_documento_laboral.cierra_relacion_laboral %}
+                  {% if contrato.cierre_programado %}
+                    <span class="text-sm font-semibold text-amber-700">Cierre programado</span>
+                  {% elif contrato.tipo_documento_laboral and contrato.tipo_documento_laboral.cierra_relacion_laboral %}
                     <span class="text-red-600 font-bold">No aplica</span>
                   {% elif contrato.fecha_termino %}
                     {{ contrato.fecha_termino|date:"Y-m-d" }}
@@ -233,6 +235,8 @@
                     <span class="inline-flex items-center px-3 py-1 rounded-full bg-red-50 text-red-700 text-xs font-bold border border-red-100">
                       Cierre laboral
                     </span>
+                  {% elif contrato.tipo_documento_laboral and not contrato.tipo_documento_laboral.afecta_vigencia and not contrato.tipo_documento_laboral.genera_alerta_vencimiento %}
+                    <span class="text-sm font-semibold text-slate-600">Archivado</span>
                   {% elif contrato.status_code == 'vencido' %}
                     <span class="inline-flex items-center px-3 py-1 rounded-full bg-red-50 text-red-700 text-xs font-bold border border-red-100">
                       Vencido
@@ -399,7 +403,9 @@
                               </td>
 
                               <td class="px-4 py-3 text-slate-700">
-                                {% if doc.tipo_documento_laboral and doc.tipo_documento_laboral.cierra_relacion_laboral %}
+                                {% if doc.cierre_programado %}
+                                  <span class="text-sm font-semibold text-amber-700">Cierre programado</span>
+                                {% elif doc.tipo_documento_laboral and doc.tipo_documento_laboral.cierra_relacion_laboral %}
                                   <span class="text-red-600 font-bold">No aplica</span>
                                 {% elif doc.fecha_termino %}
                                   {{ doc.fecha_termino|date:"Y-m-d" }}
@@ -413,7 +419,9 @@
                                   <span class="inline-flex px-2.5 py-1 rounded-full bg-red-50 text-red-700 text-xs font-bold border border-red-100">
                                     Cierre laboral
                                   </span>
-                                {% elif doc.status_code == 'vencido' %}
+                                {% elif doc.tipo_documento_laboral and not doc.tipo_documento_laboral.afecta_vigencia and not doc.tipo_documento_laboral.genera_alerta_vencimiento %}
+                    <span class="text-sm font-semibold text-slate-600">Archivado</span>
+                  {% elif doc.status_code == 'vencido' %}
                                   <span class="inline-flex px-2.5 py-1 rounded-full bg-red-50 text-red-700 text-xs font-bold border border-red-100">
                                     Vencido
                                   </span>

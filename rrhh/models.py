@@ -90,6 +90,10 @@ def ruta_contrato_trabajo(instance, filename):
     return f"media/Contratos_trabajo/{rut_limpio}/{filename}"
 
 
+def ruta_huella_laboral(instance, filename):
+    return f"rrhh/huellas/{uuid4().hex}.enc"
+
+
 class RegistroHuellaLaboral(models.Model):
     trabajador = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="registros_huella_laboral",
@@ -97,6 +101,7 @@ class RegistroHuellaLaboral(models.Model):
     respaldo = models.ForeignKey(EntregaDocumentacionLaboral, on_delete=models.PROTECT)
     registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     imagen_cifrada = models.BinaryField(editable=False)
+    archivo_cifrado = models.FileField(upload_to=ruta_huella_laboral, storage=GZWasabiStorage(), blank=True, editable=False)
     sistema_captura = models.CharField(max_length=150)
     finalidad = models.TextField()
     destinatarios = models.CharField(max_length=300)
@@ -236,6 +241,11 @@ class ContratoTrabajo(models.Model):
             return None
         hoy = timezone.localdate()
         return (self.fecha_termino - hoy).days
+
+    @property
+    def cierre_programado(self):
+        tipo = self.tipo_documento_laboral
+        return bool(tipo and tipo.cierra_relacion_laboral and self.fecha_inicio > timezone.localdate())
 
     @property
     def status_code(self):

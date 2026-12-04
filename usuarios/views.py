@@ -1,5 +1,4 @@
 from usuarios.decoradores import rol_requerido
-import base64
 import logging
 import time
 from datetime import timedelta
@@ -19,6 +18,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.mail import EmailMultiAlternatives, send_mail
@@ -365,39 +365,61 @@ def no_autorizado_view(request):
 @login_required
 @rol_requerido('admin', 'pm', 'rrhh', 'facturacion')
 def subir_firma_representante(request):
-    if request.method == 'POST':
-        data_url = request.POST.get('firma_digital')
-        if not data_url or not data_url.startswith('data:image/png;base64,'):
-            messages.error(request, "Firma inválida o vacía.")
+    from django import forms
+    from liquidaciones.firmas import decodificar_firma_png
+    from rrhh.models import RegistroHuellaLaboral
+
+    firma_actual = FirmaRepresentanteLegal.objects.select_related("representante").order_by("-fecha_subida", "-pk").first()
+    usuarios = get_user_model().objects.filter(is_active=True).order_by("first_name", "last_name", "pk")
+    representante = firma_actual.representante if firma_actual else None
+
+    if request.method == "POST":
+        try:
+            seleccionado = forms.ModelChoiceField(queryset=usuarios).clean(request.POST.get("representante"))
+        except ValidationError:
+            messages.error(request, "Selecciona la cuenta del representante legal.")
+            return redirect(request.path)
+
+        if request.POST.get("accion") == "vincular":
+            actualizado = firma_actual and FirmaRepresentanteLegal.objects.filter(
+                pk=firma_actual.pk, representante__isnull=True,
+            ).exclude(archivo="").update(representante=seleccionado)
+            if actualizado:
+                messages.success(request, "Cuenta vinculada a la firma existente.")
+            else:
+                messages.error(request, "Para cambiar el representante legal, registra su nueva firma.")
             return redirect(request.path)
 
         try:
-            formato, img_base64 = data_url.split(';base64,')
-            data = base64.b64decode(img_base64)
-            content = ContentFile(data)
-            nombre_archivo = "firma.png"
+            content = ContentFile(decodificar_firma_png(request.POST.get("firma_digital")))
+            firma = FirmaRepresentanteLegal(fecha_subida=timezone.now(), representante=seleccionado)
+            firma.archivo.save("firma.png", content, save=True)
+        except ValidationError as error:
+            messages.error(request, error.message)
+        except Exception:
+            logging.getLogger(__name__).exception("No se pudo guardar la firma del representante legal.")
+            messages.error(request, "No se pudo guardar la firma del representante legal.")
+        else:
+            messages.success(request, "Firma del representante legal guardada correctamente.")
+        return redirect(request.path)
 
-            # Eliminar firma anterior (incluyendo el archivo en Cloudinary)
-            firma_anterior = FirmaRepresentanteLegal.objects.first()
-            if firma_anterior:
-                if firma_anterior.archivo:
-                    firma_anterior.archivo.delete(
-                        save=False)  # Elimina de Cloudinary
-                firma_anterior.delete()  # Elimina el registro en DB
+    puede_gestionar_huella = (
+        (request.user.es_admin_general or request.user.es_rrhh)
+        and settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA
+        and settings.RRHH_REGISTRO_HUELLA_HABILITADO
+    )
+    huella_vigente = bool(puede_gestionar_huella and representante and RegistroHuellaLaboral.objects.filter(
+        trabajador=representante, revocado_en__isnull=True, vence_el__gte=timezone.localdate(),
+    ).exists())
 
-            # Crear nueva firma
-            firma = FirmaRepresentanteLegal(fecha_subida=timezone.now())
-            firma.archivo.save(nombre_archivo, content, save=True)
-
-            messages.success(
-                request, "Firma del representante legal subida correctamente.")
-            return redirect('liquidaciones:admin_lista')
-
-        except Exception as e:
-            messages.error(request, f"Error al guardar firma: {e}")
-            return redirect(request.path)
-
-    return render(request, 'usuarios/subir_firma_representante.html')
+    return render(request, 'usuarios/subir_firma_representante.html', {
+        'usuarios_representante': usuarios,
+        'firma_actual': firma_actual,
+        'firma_sin_vincular': bool(firma_actual and firma_actual.archivo and not representante),
+        'puede_gestionar_huella': puede_gestionar_huella,
+        'representante': representante,
+        'huella_vigente': huella_vigente,
+    })
 
 
 User = get_user_model()

@@ -1,104 +1,196 @@
 {% extends "dashboard_admin/base.html" %}
 
 {% block dashboard_content %}
-<main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
+<main class="mx-auto max-w-5xl space-y-5 px-3 py-6 sm:px-5">
   {% url 'rrhh:contratos_trabajo' as volver_url %}
   {% include "rrhh/_encabezado_admin.html" with titulo="Editar documento laboral" volver_url=volver_url volver_texto="Volver al listado" %}
-  <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
 
-  <form method="POST" enctype="multipart/form-data" class="space-y-6 bg-white p-6 rounded-xl shadow">
+  <form id="editar-documento-laboral" method="post" enctype="multipart/form-data"
+        class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     {% csrf_token %}
-    {{ form.non_field_errors }}
-
-    <!-- Técnico -->
-    <div>
-      <label for="id_tecnico" class="block font-medium text-gray-700 mb-1">Técnico</label>
-      {{ form.tecnico }}
-      {% if form.tecnico.errors %}
-        <p class="mt-1 text-sm text-red-600">{{ form.tecnico.errors.0 }}</p>
-      {% endif %}
-    </div>
-
-    <!-- Fecha de inicio -->
-    <div>
-      <label for="id_fecha_inicio" class="block font-medium text-gray-700 mb-1">Fecha de Inicio</label>
-      {{ form.fecha_inicio }}
-      {% if form.fecha_inicio.errors %}
-        <p class="mt-1 text-sm text-red-600">{{ form.fecha_inicio.errors.0 }}</p>
-      {% endif %}
-    </div>
-
-    <!-- Fecha de término + indefinido -->
-    <div>
-      <label for="id_fecha_termino" class="block font-medium text-gray-700 mb-1">Fecha de Término</label>
-      <div class="flex items-center gap-4">
-        {{ form.fecha_termino }}
-        {% if form.fecha_termino.errors %}
-          <p class="mt-1 text-sm text-red-600">{{ form.fecha_termino.errors.0 }}</p>
-        {% endif %}
-
-        <label class="inline-flex items-center gap-2">
-          <input
-            type="checkbox"
-            id="indefinido"
-            name="indefinido-check"
-            class="form-checkbox rounded text-emerald-600"
-            {% if not form.instance.fecha_termino %}checked{% endif %}
-          >
-          <span class="text-sm text-gray-600">Indefinido</span>
-        </label>
+    <div class="documento-cuerpo">
+    {% if form.errors %}
+      <div role="alert" class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+        <p class="font-semibold">Revisa los siguientes datos antes de guardar.</p>
+        {{ form.non_field_errors }}
+        <ul class="list-disc pl-5">
+          {% for campo in form %}
+            {% for error in campo.errors %}
+              <li><a href="#{{ campo.id_for_label }}" class="underline">{{ campo.label }}</a> · {{ error }}</li>
+            {% endfor %}
+          {% endfor %}
+        </ul>
       </div>
+    {% endif %}
+
+      <section class="documento-seccion" aria-labelledby="datos-laborales">
+        <h2 id="datos-laborales">Datos del documento</h2>
+        <div class="documento-grid">
+          <div class="documento-campo">
+            <label for="{{ form.tecnico.id_for_label }}">Técnico</label>
+            {{ form.tecnico }}
+            {{ form.tecnico.errors }}
+          </div>
+          <div class="documento-campo">
+            <label for="{{ form.tipo_documento_laboral.id_for_label }}">Tipo de documento laboral</label>
+            {{ form.tipo_documento_laboral }}
+            {{ form.tipo_documento_laboral.errors }}
+          </div>
+          <div class="documento-campo">
+            <label for="{{ form.fecha_inicio.id_for_label }}">Fecha de inicio</label>
+            {{ form.fecha_inicio }}
+              <p class="mt-1 text-xs text-slate-500">Para una renuncia, indica la fecha en que se hace efectiva.</p>
+            {{ form.fecha_inicio.errors }}
+          </div>
+          <div class="documento-campo">
+            <label for="{{ form.fecha_termino.id_for_label }}">Fecha de término</label>
+            {{ form.fecha_termino }}
+            {{ form.fecha_termino.errors }}
+            <label class="documento-opcion" for="indefinido">
+              <input type="checkbox" id="indefinido" name="indefinido-check" {% if form.indefinido %}checked{% endif %}>
+              Indefinido
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="documento-seccion" aria-labelledby="archivo-laboral">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="archivo-laboral">Archivo adjunto</h2>
+          {% if contrato.archivo %}
+            <a href="{% url 'rrhh:ver_contrato' contrato.id %}" target="_blank" rel="noopener"
+               class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
+              Ver PDF actual
+            </a>
+          {% endif %}
+        </div>
+        <div class="documento-campo documento-adjunto">
+          <label for="{{ form.archivo.id_for_label }}">Archivo PDF</label>
+          {{ form.archivo }}
+          {{ form.archivo.errors }}
+          <label class="documento-opcion">
+            {{ form.reemplazar_archivo }}
+            {{ form.reemplazar_archivo.label }}
+          </label>
+          {{ form.reemplazar_archivo.errors }}
+        </div>
+        <div class="documento-campo">
+          <label for="{{ form.observacion.id_for_label }}">Observación interna</label>
+          {{ form.observacion }}
+          {{ form.observacion.errors }}
+        </div>
+      </section>
     </div>
 
-    <!-- Archivo PDF -->
-    <div>
-      <label for="id_archivo" class="block font-medium text-gray-700 mb-1">
-        Archivo PDF del Contrato
-      </label>
-
-      {{ form.archivo }}
-      {% if form.archivo.errors %}
-        <p class="mt-1 text-sm text-red-600">{{ form.archivo.errors.0 }}</p>
-      {% endif %}
-
-      {% if contrato.archivo %}
-  <p class="mt-2 text-sm text-gray-600">
-    Archivo actual:
-    <a href="{% url 'rrhh:ver_contrato' contrato.id %}"
-       target="_blank"
-       class="text-blue-600 underline">
-      Ver contrato actual (PDF)
-    </a>
-  </p>
-{% endif %}
-    </div>
-
-    <!-- Checkbox reemplazar archivo -->
-    <div>
-      <label class="inline-flex items-center gap-2 mt-2">
-        {{ form.reemplazar_archivo }}
-        <span class="text-sm text-gray-600">Reemplazar archivo existente</span>
-      </label>
-    </div>
-
-    <!-- Botones -->
-    <div class="flex flex-col sm:flex-row gap-4">
-      <button
-        type="submit"
-        class="bg-emerald-600 text-white px-4 py-2 rounded hover:bg-emerald-700 w-full sm:w-auto">
-        💾 Guardar Cambios
-      </button>
-      <a
-        href="{% url 'rrhh:contratos_trabajo' %}"
-        class="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400 text-center w-full sm:w-auto">
-        🔙 Volver
-      </a>
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-7">
+      <a href="{{ volver_url }}" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Volver</a>
+      <button type="submit" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Guardar cambios</button>
     </div>
   </form>
-</div>
 </main>
 
-<!-- JS para manejar el checkbox de "Indefinido" -->
+<style>
+  #editar-documento-laboral .documento-cuerpo {
+    padding: clamp(1rem, 3vw, 1.75rem);
+  }
+
+  #editar-documento-laboral .documento-seccion + .documento-seccion {
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid #e2e8f0;
+  }
+
+  #editar-documento-laboral h2 {
+    margin-bottom: .75rem;
+    color: #0f172a;
+    font-weight: 700;
+  }
+
+  .documento-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1rem 1.25rem;
+  }
+
+  .documento-campo {
+    min-width: 0;
+    color: #334155;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+  }
+
+  .documento-campo > label:first-child {
+    display: block;
+    margin-bottom: .375rem;
+    font-weight: 600;
+  }
+
+  .documento-campo :is(select, textarea, input:not([type="checkbox"])) {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .625rem;
+    background: white;
+    box-shadow: none;
+  }
+
+  .documento-campo :is(select, textarea, input):focus-visible {
+    outline: 2px solid #0891b2;
+    outline-offset: 2px;
+  }
+
+  .documento-campo input:disabled {
+    background: #f1f5f9;
+    cursor: not-allowed;
+  }
+
+  .documento-campo .documento-opcion {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    margin-top: .625rem;
+  }
+
+  .documento-opcion input {
+    accent-color: #047857;
+  }
+
+  .documento-adjunto {
+    margin: .75rem 0 1.25rem;
+    padding: 1rem;
+    border: 1px solid #e2e8f0;
+    border-radius: .75rem;
+    background: #f8fafc;
+  }
+
+  .documento-adjunto input::file-selector-button {
+    margin-right: .75rem;
+    padding: .25rem .625rem;
+    border: 0;
+    border-radius: .375rem;
+    background: #e0f2fe;
+    color: #075985;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  #editar-documento-laboral [aria-invalid="true"] {
+    border-color: #dc2626;
+  }
+
+  #editar-documento-laboral .errorlist {
+    margin-top: .375rem;
+    color: #b91c1c;
+  }
+
+  @media (min-width: 40rem) {
+    .documento-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
+
 <script>
   const indefinidoCheckbox = document.getElementById('indefinido');
   const fechaTerminoInput  = document.getElementById('id_fecha_termino');

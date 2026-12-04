@@ -1,4 +1,3 @@
-import base64
 import calendar
 import io
 import json
@@ -37,6 +36,8 @@ from django.utils.text import slugify
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from PIL import Image
+
+from liquidaciones.firmas import decodificar_firma_png
 from reportlab.lib.pagesizes import A4, LETTER
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfgen import canvas
@@ -51,6 +52,7 @@ from rrhh.utils import \
     generar_pdf_solicitud_vacaciones  # ⬅️ al inicio del archivo
 from rrhh.utils import (generar_ficha_ingreso_pdf,
                         generar_pdf_solicitud_adelanto)
+from .vigencia_laboral import DOCUMENTOS_DE_VIGENCIA, TIPOS_RENUNCIA, aplicar_renuncia
 from usuarios.decoradores import rol_requerido
 # from .utils import agregar_firma_pm_a_ficha
 from usuarios.models import CustomUser  # Asegúrate de importar esto
@@ -66,13 +68,12 @@ from .models import (AutorizacionDocumentacionLaboral, ContratoTrabajo, Cronogra
                      TipoDocumento, TipoDocumentoLaboral)
 from .utils import (calcular_estado_documento, contar_dias_habiles,
                     generar_pdf_solicitud_adelanto)
+from .vigencia_laboral import DOCUMENTOS_DE_VIGENCIA, TIPOS_RENUNCIA, aplicar_renuncia
 
 User = get_user_model()
 
 
 logger = logging.getLogger(__name__)
-
-
 
 
 def aplicar_impacto_documento_laboral(documento: ContratoTrabajo):
@@ -118,6 +119,10 @@ def aplicar_impacto_documento_laboral(documento: ContratoTrabajo):
             ]
         )
 
+        if tipo.nombre.strip().casefold() in TIPOS_RENUNCIA:
+            aplicar_renuncia(documento)
+            return
+
         ContratoTrabajo.objects.filter(
             tecnico=documento.tecnico,
             activo=True,
@@ -144,6 +149,7 @@ def aplicar_impacto_documento_laboral(documento: ContratoTrabajo):
         )
 
         ContratoTrabajo.objects.filter(
+            DOCUMENTOS_DE_VIGENCIA,
             tecnico=documento.tecnico,
             activo=True,
         ).exclude(pk=documento.pk).update(
@@ -291,7 +297,12 @@ def listar_contratos_admin(request):
         documento_principal = None
 
         for doc in documentos:
-            if getattr(doc, 'activo', True):
+            tipo = doc.tipo_documento_laboral
+            if tipo and not tipo.afecta_vigencia and (
+                not tipo.cierra_relacion_laboral or doc.fecha_inicio > hoy
+            ):
+                continue
+            if doc.activo:
                 documento_principal = doc
                 break
 
@@ -564,7 +575,7 @@ def toggle_notificacion_contrato(request, contrato_id):
         )
         return redirect(request.META.get("HTTP_REFERER", "rrhh:contratos_trabajo"))
 
-    notificar = "notificar" in request.POST
+    notificar = "notificar" in request.POST and (not tipo or tipo.genera_alerta_vencimiento)
     contrato.notificar_vencimiento = notificar
     contrato.save(update_fields=["notificar_vencimiento"])
 
@@ -2350,6 +2361,7 @@ def listar_firmas(request):
             huellas = RegistroHuellaLaboral.objects.filter(trabajador_id=OuterRef("pk"))
             usuarios = usuarios.annotate(
                 tiene_huella=Exists(huellas.filter(revocado_en__isnull=True)),
+                huella_vigente=Exists(huellas.filter(revocado_en__isnull=True, vence_el__gte=timezone.localdate())),
                 respaldo_huella_id=Subquery(huellas.order_by("-registrado_en", "-pk").values("respaldo_id")[:1]),
             )
     return render(request, 'rrhh/listar_firmas.html', {
@@ -2405,17 +2417,8 @@ def registrar_firma_admin(request, user_id):
             return redirect(request.path)
 
         data_url = request.POST.get('firma_digital')
-        if not data_url:
-            messages.error(request, "No se recibió ninguna firma.")
-            return redirect(request.path)
-
         try:
-            if not data_url.startswith('data:image/png;base64,'):
-                raise ValueError("Formato inválido.")
-
-            formato, img_base64 = data_url.split(';base64,')
-            data = base64.b64decode(img_base64)
-            content = ContentFile(data)
+            content = ContentFile(decodificar_firma_png(data_url))
             nombre_archivo = f"firmas/usuario_{usuario.id}_firma.png"
 
             if usuario.firma_digital and usuario.firma_digital.storage.exists(usuario.firma_digital.name):
@@ -2425,6 +2428,9 @@ def registrar_firma_admin(request, user_id):
             messages.success(request, "Firma registrada correctamente.")
             return redirect(redireccion)
 
+        except ValidationError as error:
+            messages.error(request, error.message)
+            return redirect(request.get_full_path())
         except Exception as e:
             messages.error(request, f"Error al guardar firma: {e}")
             return redirect(request.path)

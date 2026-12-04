@@ -185,7 +185,10 @@
                   <a href="{% url 'rrhh:entrega_liquidacion' l.pk %}" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-900 hover:bg-sky-100">Entrega e historial</a>
                 {% endif %}
               {% endif %}
-              {% if not autorizacion_documental_habilitada or not l.pdf_firmado %}
+              {% if request.user.es_admin_general or request.user.es_rrhh %}
+                <a href="{% url 'liquidaciones:rectificar' l.pk %}" class="text-sky-800 font-semibold hover:underline">Rectificar</a>
+              {% endif %}
+              {% if not l.pdf_firmado and not l.firmada and not l.tiene_entregas and not l.fecha_rectificacion %}
               <a href="{% url 'liquidaciones:editar' l.id %}"
                  class="text-indigo-600 hover:underline">
                 🖊️ Editar

@@ -176,8 +176,10 @@ class CustomUser(AbstractUser):
     def obtener_dias_vacaciones_disponibles(self):
         from rrhh.models import ContratoTrabajo, SolicitudVacaciones
 
+        from rrhh.vigencia_laboral import DOCUMENTOS_DE_VIGENCIA
+
         contrato = ContratoTrabajo.objects.filter(
-            tecnico=self).order_by('fecha_inicio').first()
+            DOCUMENTOS_DE_VIGENCIA, tecnico=self).order_by('fecha_inicio').first()
 
         if not contrato or not contrato.fecha_inicio:
             return 0
@@ -206,6 +208,10 @@ def ruta_firma_representante(instance, filename):
 
 
 class FirmaRepresentanteLegal(models.Model):
+    representante = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="firmas_representacion_legal",
+    )
     archivo = models.FileField(
         upload_to=ruta_firma_representante,
         storage=MediaCloudinaryStorage(),

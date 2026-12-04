@@ -23,6 +23,8 @@ urlpatterns = [
     path('crear/', views.crear_liquidacion, name='crear'),
     path('usuario-autocomplete/', UsuarioAutocomplete.as_view(), name='usuario-autocomplete'),
     path('firmar/<int:pk>/', views.firmar_liquidacion, name='firmar_liquidacion'),
+    path("rectificar/<int:pk>/", views.rectificar_liquidacion, name="rectificar"),
+    path("rectificacion/<int:pk>/<str:tipo>/", views.descargar_rectificacion, name="descargar_rectificacion"),
     path('editar/<int:pk>/', views.editar_liquidacion, name='editar'),
     path('eliminar/<int:pk>/', views.eliminar_liquidacion, name='eliminar'),
     path('verificar-storage/', verificar_storage),

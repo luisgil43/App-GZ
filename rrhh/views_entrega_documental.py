@@ -64,23 +64,25 @@ def entrega_liquidacion(request, liquidacion_id):
             args=[liquidacion.pk],
         ),
         confirmacion="Confirmo que el PDF es el comprobante final que se entrega junto con el pago.",
-        gestionar_reenvio=True,
+        gestionar_reenvio=True, rectificaciones=liquidacion.rectificaciones.select_related("responsable"),
     )
 
 
 def _gestionar_entregas(
     request, *, origen, trabajador, titulo, volver_url, archivo=None, pdf_url="",
     confirmacion="Confirmo que este es el ejemplar final y que contiene todas las firmas requeridas.",
-    gestionar_reenvio=False,
+    gestionar_reenvio=False, rectificaciones=None,
 ):
     entregas = EntregaDocumentacionLaboral.objects.filter(
         origen=origen, trabajador=trabajador,
     ).select_related("consentimiento")
+    ultima_rectificacion = rectificaciones.first() if rectificaciones is not None else None
+    entregas_vigentes = entregas.filter(registrada_en__gte=ultima_rectificacion.fecha) if ultima_rectificacion else entregas
     ejemplar_actual = None
     if gestionar_reenvio and archivo and entregas.exists():
         try:
             huella = sha256(leer_pdf_laboral(archivo)).hexdigest()
-            ejemplar_actual = entregas.filter(sha256=huella).first()
+            ejemplar_actual = entregas_vigentes.filter(sha256=huella).first()
         except Exception:
             logger.warning("No se pudo comprobar el ejemplar vigente de %s.", origen)
 
@@ -131,7 +133,7 @@ def _gestionar_entregas(
                 else:
                     messages.error(request, "No se pudo reenviar la copia. Puedes volver a intentarlo.")
         elif accion in {"reintentar", "papel"}:
-            entrega = get_object_or_404(entregas, pk=request.POST.get("entrega_id"))
+            entrega = get_object_or_404(entregas_vigentes, pk=request.POST.get("entrega_id"))
             if accion == "reintentar":
                 enviar_ejemplar(entrega)
             else:
@@ -154,6 +156,7 @@ def _gestionar_entregas(
 
     return render(request, "rrhh/entrega_contrato.html", {
         "trabajador": trabajador, "titulo": titulo, "entregas": entregas,
+        "rectificaciones": rectificaciones, "ultima_rectificacion": ultima_rectificacion,
         "puede_emitir": bool(archivo) and ejemplar_actual is None, "volver_url": volver_url, "pdf_url": pdf_url,
         "confirmacion": confirmacion,
         "ejemplar_actual": ejemplar_actual, "correo_reenvio": correo_reenvio, "ultimo_reenvio": ultimo_reenvio,

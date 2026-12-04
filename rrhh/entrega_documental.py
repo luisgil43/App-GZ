@@ -7,6 +7,8 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.mail import EmailMessage
 from django.db import connections, transaction
+from django.db.models import CharField, Exists, OuterRef, Value
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
 from .models import AutorizacionDocumentacionLaboral, EntregaDocumentacionLaboral
@@ -65,9 +67,18 @@ def registrar_ejemplar(*, trabajador, responsable, origen, titulo, archivo,
     return entrega
 
 
+def _entregas_sin_rectificacion_posterior():
+    from liquidaciones.models import RectificacionLiquidacion
+
+    posteriores = RectificacionLiquidacion.objects.annotate(
+        origen_entrega=Concat(Value("liquidacion:"), Cast("liquidacion_id", CharField())),
+    ).filter(origen_entrega=OuterRef("origen"), fecha__gt=OuterRef("registrada_en"))
+    return EntregaDocumentacionLaboral.objects.filter(~Exists(posteriores))
+
+
 def enviar_ejemplar(entrega, *, reintentar=True):
     estados = [Estado.PENDIENTE, Estado.ERROR] if reintentar else [Estado.PENDIENTE]
-    if not EntregaDocumentacionLaboral.objects.filter(
+    if not _entregas_sin_rectificacion_posterior().filter(
         pk=entrega.pk, estado__in=estados,
     ).update(estado=Estado.ENVIANDO):
         return
@@ -119,7 +130,7 @@ def programar_envio_liquidacion(entrega_id):
 
 
 def procesar_liquidaciones_pendientes(limite=10):
-    pendientes = list(EntregaDocumentacionLaboral.objects.filter(
+    pendientes = list(_entregas_sin_rectificacion_posterior().filter(
         origen__startswith="liquidacion:", estado=Estado.PENDIENTE,
     ).order_by("registrada_en", "pk")[:limite])
     for entrega in pendientes:

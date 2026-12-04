@@ -19,6 +19,23 @@
     outline: 2px solid #0369a1;
     outline-offset: 2px;
   }
+
+  .campo-autorizacion input[aria-invalid="true"] {
+    border-color: #dc2626;
+    outline-color: #dc2626;
+    background: #fff7f7;
+  }
+
+  .error-codigo-autorizacion {
+    max-width: 28rem;
+    padding: .75rem;
+    border: 1px solid #fca5a5;
+    border-left: 4px solid #dc2626;
+    border-radius: .5rem;
+    background: #fef2f2;
+    color: #991b1b;
+    font-size: .875rem;
+  }
 </style>
 <main class="mx-auto max-w-4xl space-y-5 px-4 py-6">
   <header class="rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-5 py-5 text-white shadow-sm sm:px-7">
@@ -62,7 +79,12 @@
         <div class="campo-autorizacion space-y-1">
           {{ autorizar_form.codigo.label_tag }}
           {{ autorizar_form.codigo }}
-          {{ autorizar_form.codigo.errors }}
+          {% if autorizar_form.codigo.errors %}
+            <div class="error-codigo-autorizacion" role="alert">
+              <strong>Revisa el código de verificación</strong>
+              {{ autorizar_form.codigo.errors }}
+            </div>
+          {% endif %}
         </div>
         <div>
           {{ autorizar_form.autorizo }}

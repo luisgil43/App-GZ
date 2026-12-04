@@ -10,6 +10,8 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from .models import ContratoAlertaEnviada, ContratoTrabajo, CronDiarioEjecutado
 
+from .vigencia_laboral import aplicar_renuncias_efectivas
+
 logger = logging.getLogger(__name__)
 
 def contrato_sigue_siend_ultimo(contrato: ContratoTrabajo) -> bool:
@@ -148,6 +150,8 @@ def cron_contratos_por_vencer(request):
             {"status": "already-run", "detail": "Ya se ejecutó hoy"},
             status=200,
         )
+
+    aplicar_renuncias_efectivas(hoy)
 
     # 4) Configuración de días
     DIAS_ALERTA_PRE = {20, 15, 10, 5, 3, 2, 1}

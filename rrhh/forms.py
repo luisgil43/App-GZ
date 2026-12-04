@@ -16,6 +16,9 @@ from .models import (ContratoTrabajo, CronogramaPago, DocumentoTrabajador,
                      TipoDocumentoLaboral)
 
 
+from .vigencia_laboral import TIPOS_RENUNCIA
+
+
 class ContratoTrabajoForm(forms.ModelForm):
     reemplazar_archivo = forms.BooleanField(
         required=False,
@@ -41,10 +44,10 @@ class ContratoTrabajoForm(forms.ModelForm):
             },
         )
 
-        # Mostrar solo tipos activos
-        self.fields["tipo_documento_laboral"].queryset = (
-            TipoDocumentoLaboral.objects.filter(activo=True).order_by("nombre")
-        )
+        tipos = TipoDocumentoLaboral.objects.filter(activo=True)
+        if self.instance.pk and self.instance.tipo_documento_laboral_id:
+            tipos |= TipoDocumentoLaboral.objects.filter(pk=self.instance.tipo_documento_laboral_id)
+        self.fields["tipo_documento_laboral"].queryset = tipos.order_by("nombre")
 
         # Si es creación y no viene valor, seleccionar Contrato de trabajo por defecto
         if not self.instance or not self.instance.pk:
@@ -147,6 +150,9 @@ class ContratoTrabajoForm(forms.ModelForm):
         # Como fecha_inicio es obligatoria en el modelo, guardamos
         # internamente la fecha actual para no tocar la base de datos.
         if tipo and tipo.cierra_relacion_laboral:
+            if tipo.nombre.strip().casefold() in TIPOS_RENUNCIA and not fecha_inicio:
+                self.add_error("fecha_inicio", "Indica la fecha en que se hace efectiva la renuncia.")
+                return cleaned_data
             if not fecha_inicio:
                 cleaned_data["fecha_inicio"] = date.today()
 
@@ -161,6 +167,10 @@ class ContratoTrabajoForm(forms.ModelForm):
                 "fecha_inicio",
                 "Debes ingresar una fecha de inicio para este tipo de documento.",
             )
+
+        if tipo and not tipo.afecta_vigencia and not tipo.genera_alerta_vencimiento:
+            cleaned_data["fecha_termino"] = None
+            return cleaned_data
 
         if not self.indefinido and not fecha_termino:
             self.add_error(

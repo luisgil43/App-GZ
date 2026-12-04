@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import fitz
 from cryptography.fernet import Fernet
@@ -16,7 +17,7 @@ from django.core.files.storage import FileSystemStorage
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from liquidaciones.models import Liquidacion
 from liquidaciones.views import _estampar_firma_trabajador
@@ -27,6 +28,74 @@ from .models import (
     AutorizacionDocumentacionLaboral, ContratoTrabajo, CronogramaPago,
     EntregaDocumentacionLaboral, RegistroHuellaLaboral,
 )
+
+
+class CertilapTests(TestCase):
+    def test_paquete_incluye_solo_trabajadores_elegidos_con_huella(self):
+        usuarios = get_user_model()
+        admin = usuarios.objects.create_superuser(username="admin_certilap")
+        trabajadores = [usuarios.objects.create_user(username=f"certilap_{i}") for i in range(3)]
+        imagen = BytesIO()
+        Image.new("RGB", (30, 20), "black").save(imagen, "PNG")
+
+        self.client.force_login(admin)
+        url = reverse("rrhh:certilap")
+        with TemporaryDirectory() as carpeta, patch.object(
+            FirmaRepresentanteLegal._meta.get_field("archivo"), "storage", FileSystemStorage(location=carpeta),
+        ), patch.object(
+            Liquidacion._meta.get_field("archivo_pdf_liquidacion"), "storage", FileSystemStorage(location=carpeta),
+        ), patch.object(
+            Liquidacion._meta.get_field("pdf_firmado"), "storage", FileSystemStorage(location=carpeta),
+        ):
+            firma = FirmaRepresentanteLegal(fecha_subida=timezone.now())
+            firma.archivo.save("firma.png", ContentFile(imagen.getvalue()))
+            for i, trabajador in enumerate(trabajadores):
+                liquidacion = Liquidacion(tecnico=trabajador, mes=2, año=2028)
+                with fitz.open() as documento:
+                    pagina = documento.new_page()
+                    pagina.insert_text((60, 60), f"Trabajador {i}")
+                    liquidacion.archivo_pdf_liquidacion.save(
+                        f"original-{i}.pdf", ContentFile(documento.tobytes()), save=False,
+                    )
+                    if i != 2:
+                        _estampar_firma_trabajador(
+                            pagina, fitz.Rect(50, 620, 270, 683), imagen.getvalue(),
+                            huella_registrada=imagen.getvalue(),
+                        )
+                        pagina.insert_text((197, 682), "Huella registrada", fontsize=5)
+                    liquidacion.pdf_firmado.save(
+                        f"firmada-{i}.pdf", ContentFile(documento.tobytes()), save=False,
+                    )
+                liquidacion.save()
+
+            self.assertContains(self.client.get(url), "Trabajadores a certificar")
+            datos = {"mes": 2, "anio": 2028, "confirmar": "on"}
+            incompleto = self.client.post(url, {**datos, "trabajadores": [trabajadores[2].pk]})
+            self.assertContains(incompleto, "no tiene huella verificable")
+            completo = self.client.post(url, {**datos, "trabajadores": [t.pk for t in trabajadores[:2]]})
+            self.assertEqual(completo.status_code, 200)
+            self.assertIn("no-store", completo["Cache-Control"])
+            with ZipFile(BytesIO(b"".join(completo.streaming_content))) as paquete:
+                self.assertEqual(len(paquete.namelist()), 3)
+                for archivo in paquete.namelist():
+                    with fitz.open(stream=paquete.read(archivo), filetype="pdf") as documento:
+                        texto = "".join(pagina.get_text() for pagina in documento)
+                        if archivo.startswith("Declaracion"):
+                            self.assertIn("En Santiago, a 01 de Febrero de 2028", texto)
+                            self.assertEqual(texto.count("01 de Febrero de 2028"), 2)
+                            self.assertIn("29 de Febrero de 2028", texto)
+                            self.assertEqual(len(documento[0].get_image_info()), 2)
+                        else:
+                            self.assertEqual(documento.page_count, 2)
+                            self.assertNotIn("Trabajador 2", texto)
+                            self.assertEqual(texto.count("Huella registrada"), 2 if archivo.startswith("Comprobantes") else 0)
+
+    def test_trabajador_sin_rol_rrhh_no_puede_acceder(self):
+        usuario = get_user_model().objects.create_user(username="trabajador_certilap")
+        rol, _ = Rol.objects.get_or_create(nombre="usuario")
+        usuario.roles.add(rol)
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get(reverse("rrhh:certilap"), HTTP_ACCEPT="application/json").status_code, 403)
 
 
 class PresentacionFirmaLiquidacionTests(SimpleTestCase):
@@ -44,9 +113,10 @@ class PresentacionFirmaLiquidacionTests(SimpleTestCase):
             )
             firma, huella = pagina.get_image_info()
             self.assertLess(firma["bbox"][2], huella["bbox"][0])
-            self.assertGreaterEqual(firma["bbox"][1], 690)
+            self.assertGreaterEqual(firma["bbox"][1], 680)
+            self.assertGreater(firma["bbox"][3] - firma["bbox"][1], 30)
             self.assertLessEqual(firma["bbox"][3], 720)
-            self.assertIn("Huella registrada", pagina.get_text())
+            self.assertNotIn("Huella registrada", pagina.get_text())
 
 
 @override_settings(
@@ -64,6 +134,7 @@ class DocumentacionLaboralTests(TestCase):
             (usuarios, "firma_digital"), (FirmaRepresentanteLegal, "archivo"),
             (Liquidacion, "archivo_pdf_liquidacion"), (Liquidacion, "pdf_firmado"),
             (ContratoTrabajo, "archivo"), (EntregaDocumentacionLaboral, "ejemplar"),
+            (RegistroHuellaLaboral, "archivo_cifrado"),
         ):
             parche = patch.object(modelo._meta.get_field(nombre), "storage", almacen)
             parche.start()
@@ -71,6 +142,58 @@ class DocumentacionLaboralTests(TestCase):
         self.trabajador = usuarios.objects.create_user(username="trabajador_documental")
         self.admin = usuarios.objects.create_superuser(username="admin_documental")
         self.client.force_login(self.trabajador, backend="django.contrib.auth.backends.ModelBackend")
+
+    def test_rectificacion_conserva_archivos_y_actualiza_la_fila_del_mes(self):
+        from liquidaciones.models import RectificacionLiquidacion
+
+        almacen = Liquidacion._meta.get_field("pdf_firmado").storage
+        for nombre in ("pdf_original", "pdf_firmado"):
+            self.enterContext(patch.object(RectificacionLiquidacion._meta.get_field(nombre), "storage", almacen))
+        self.client.force_login(self.admin, backend="django.contrib.auth.backends.ModelBackend")
+        liquidacion = Liquidacion(tecnico=self.trabajador, mes=11, año=2026)
+        with fitz.open() as documento:
+            documento.new_page()
+            pdf = documento.tobytes()
+        liquidacion.archivo_pdf_liquidacion.save("original.pdf", ContentFile(pdf), save=False)
+        liquidacion.pdf_firmado.save("firmada.pdf", ContentFile(pdf), save=False)
+        liquidacion.save()
+        anterior = liquidacion.pdf_firmado.name
+        url = reverse("liquidaciones:rectificar", args=[liquidacion.pk])
+        duplicado = self.client.post(reverse("liquidaciones:crear"), {
+            "tecnico": self.trabajador.pk, "mes": 11, "año": 2026,
+            "archivo_pdf_liquidacion": SimpleUploadedFile("corregido.pdf", pdf, content_type="application/pdf"),
+        })
+        self.assertContains(duplicado, url)
+        pantalla = self.client.get(url)
+        from liquidaciones.views import _recuadros_firma
+
+        with fitz.open(stream=pdf, filetype="pdf") as documento:
+            pagina = documento[-1]
+            marca = BytesIO()
+            Image.new("RGB", (30, 15), "black").save(marca, "PNG")
+            pagina.insert_image(_recuadros_firma(pagina)[0], stream=marca.getvalue())
+            con_firma = documento.tobytes()
+        rechazo = self.client.post(url, {
+            "version": pantalla.context["form"]["version"].value(), "motivo": "Corregir la copia",
+            "archivo": SimpleUploadedFile("ya-firmado.pdf", con_firma, content_type="application/pdf"),
+        })
+        self.assertContains(rechazo, "Adjunta el original sin firmas ni huellas")
+        self.assertFalse(RectificacionLiquidacion.objects.exists())
+        respuesta = self.client.post(url, {
+            "version": pantalla.context["form"]["version"].value(), "motivo": "Corregir la copia",
+            "archivo": SimpleUploadedFile("corregido.pdf", pdf, content_type="application/pdf"),
+        })
+        self.assertRedirects(respuesta, reverse("liquidaciones:admin_lista"))
+        liquidacion.refresh_from_db()
+        self.assertFalse(liquidacion.firmada)
+        self.assertFalse(liquidacion.pdf_firmado)
+        self.assertEqual(Liquidacion.objects.count(), 1)
+        revision = RectificacionLiquidacion.objects.get(liquidacion=liquidacion)
+        self.assertEqual(revision.pdf_firmado.name, anterior)
+        historial = self.client.get(reverse("rrhh:entrega_liquidacion", args=[liquidacion.pk]))
+        self.assertContains(historial, "Corregir la copia")
+        with closing(self.client.get(reverse("liquidaciones:descargar_rectificacion", args=[revision.pk, "firmado"]))) as copia:
+            self.assertEqual(b"".join(copia.streaming_content), pdf)
 
     def test_acceso_a_mis_autorizaciones_desde_liquidaciones(self):
         url = reverse("rrhh:autorizacion_documental")
@@ -165,11 +288,11 @@ class DocumentacionLaboralTests(TestCase):
         self.assertContains(lista, "Entregada", count=1)
         self.assertContains(lista, "Pendiente de entrega", count=1)
         self.assertContains(lista, "modal-eliminar-liquidacion")
-        self.assertContains(lista, reverse("liquidaciones:eliminar", args=[entregada.pk]))
+        self.assertNotContains(lista, reverse("liquidaciones:eliminar", args=[entregada.pk]))
+        self.assertContains(lista, reverse("liquidaciones:rectificar", args=[entregada.pk]))
         self.assertNotContains(lista, reverse("liquidaciones:eliminar", args=[pendiente.pk]))
         editor = self.client.get(reverse("liquidaciones:editar", args=[entregada.pk]))
-        self.assertContains(editor, "Adjuntar PDF original")
-        self.assertContains(editor, "Ver PDF original actual")
+        self.assertRedirects(editor, reverse("liquidaciones:admin_lista"))
 
     def autorizar(self):
         url = reverse("rrhh:autorizacion_documental")
@@ -190,7 +313,9 @@ class DocumentacionLaboralTests(TestCase):
             documento.new_page()
             original = documento.tobytes()
         imagen = BytesIO()
-        Image.new("RGBA", (32, 16), (0, 0, 0, 255)).save(imagen, format="PNG")
+        captura = Image.new("RGBA", (32, 16))
+        ImageDraw.Draw(captura).line((2, 13, 29, 2), fill="black", width=2)
+        captura.save(imagen, format="PNG")
         firma = imagen.getvalue()
         self.trabajador.firma_digital.save("firma.png", ContentFile(firma))
         representante = FirmaRepresentanteLegal(fecha_subida=timezone.now())
@@ -266,7 +391,7 @@ class DocumentacionLaboralTests(TestCase):
         self.assertIn("con autorización firmada en el ejemplar", entrega.declaracion_firma)
         with fitz.open(stream=mail.outbox[-1].attachments[0][1], filetype="pdf") as documento:
             self.assertEqual(len(documento[-1].get_image_info()), 3)
-            self.assertIn("Huella registrada", documento[-1].get_text())
+            self.assertNotIn("Huella registrada", documento[-1].get_text())
         self.assertEqual(self.client.post(url, datos).status_code, 302)
         self.assertEqual(len(mail.outbox), 3)
         self.client.force_login(self.admin, backend="django.contrib.auth.backends.ModelBackend")
@@ -337,7 +462,9 @@ class DocumentacionLaboralTests(TestCase):
             })
             respaldo = EntregaDocumentacionLaboral.objects.get()
             imagen = BytesIO()
-            Image.new("L", (16, 16), 0).save(imagen, format="PNG")
+            captura = Image.new("RGBA", (16, 16))
+            ImageDraw.Draw(captura).line((2, 2, 13, 13), fill="black", width=2)
+            captura.save(imagen, format="PNG")
             datos = {
                 "respaldo": respaldo.pk, "sistema_captura": "Escáner de prueba",
                 "destinatarios": "Certificador de prueba", "contacto_derechos": "rrhh@example.test",
@@ -352,7 +479,15 @@ class DocumentacionLaboralTests(TestCase):
             self.assertEqual(cargar(confirmacion="on").status_code, 302)
             registro = RegistroHuellaLaboral.objects.get()
             self.assertEqual(registro.respaldo_id, respaldo.pk)
-            self.assertTrue(Fernet(clave).decrypt(bytes(registro.imagen_cifrada)).startswith(b"\x89PNG"))
+            self.assertEqual(bytes(registro.imagen_cifrada), b"")
+            with registro.archivo_cifrado.open("rb") as cifrado:
+                captura_guardada = Fernet(clave).decrypt(cifrado.read())
+            with Image.open(BytesIO(captura_guardada)) as visible:
+                self.assertEqual(visible.getextrema(), (0, 255))
+            vista_previa = reverse("rrhh:vista_previa_huella", args=[self.trabajador.pk])
+            respuesta = self.client.get(vista_previa)
+            self.assertEqual(respuesta.content, captura_guardada)
+            self.assertIn("no-store", respuesta["Cache-Control"])
             historial = reverse("rrhh:historial_autorizacion_documental", args=[self.trabajador.pk])
             listado = self.client.get(reverse("rrhh:listar_firmas"))
             self.assertContains(listado, historial)
@@ -374,3 +509,40 @@ class DocumentacionLaboralTests(TestCase):
             registro.refresh_from_db()
             self.assertEqual(bytes(registro.imagen_cifrada), b"")
             self.assertIsNotNone(registro.revocado_en)
+
+
+class VigenciaCartaYRenunciaTests(TestCase):
+    def test_carta_archiva_y_renuncia_cierra_en_fecha_efectiva(self):
+        from rrhh.models import TipoDocumentoLaboral
+        from rrhh.views import aplicar_impacto_documento_laboral
+        from rrhh.vigencia_laboral import aplicar_renuncias_efectivas
+
+        trabajador = get_user_model().objects.create_user(username="trabajador_vigencia")
+        hoy = timezone.localdate()
+        fecha_efectiva = hoy + timezone.timedelta(days=2)
+        contrato = ContratoTrabajo.objects.create(
+            tecnico=trabajador, fecha_inicio=hoy,
+            tipo_documento_laboral=TipoDocumentoLaboral.objects.get(nombre="Contrato de trabajo"),
+        )
+        carta = ContratoTrabajo.objects.create(
+            tecnico=trabajador, fecha_inicio=hoy, notificar_vencimiento=False,
+            tipo_documento_laboral=TipoDocumentoLaboral.objects.get(nombre="Carta de aviso"),
+        )
+        aplicar_impacto_documento_laboral(carta)
+        contrato.refresh_from_db()
+        self.assertTrue(contrato.activo)
+        renuncia = ContratoTrabajo.objects.create(
+            tecnico=trabajador, fecha_inicio=fecha_efectiva,
+            tipo_documento_laboral=TipoDocumentoLaboral.objects.get(nombre="Renuncia"),
+        )
+        aplicar_impacto_documento_laboral(renuncia)
+        aplicar_renuncias_efectivas(hoy)
+        contrato.refresh_from_db()
+        self.assertTrue(contrato.activo)
+
+        aplicar_renuncias_efectivas(fecha_efectiva)
+        contrato.refresh_from_db()
+        carta.refresh_from_db()
+        self.assertFalse(contrato.activo)
+        self.assertEqual(contrato.cerrado_por_id, renuncia.pk)
+        self.assertTrue(carta.activo)
