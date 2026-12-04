@@ -45,6 +45,13 @@ from .models import Proyecto, TipoGasto
 
 User = get_user_model()
 
+
+def _filtrar_por_du(queryset, valor, campo="du"):
+    digitos = re.sub(r"\D+", "", valor or "")
+    if digitos:
+        return queryset.filter(**{f"{campo}__endswith": digitos})
+    return queryset
+
 @login_required
 @rol_requerido('facturacion', 'admin')
 def listar_ordenes_compra(request):
@@ -52,7 +59,6 @@ def listar_ordenes_compra(request):
 
     # --- Filtros de texto (raw para mantener DU con prefijo en inputs) ---
     du_raw = (q.get('du') or '')
-    du = du_raw.strip().upper().replace('DU', '') if du_raw else ''
     id_claro = (q.get('id_claro') or '').strip()
     id_new = (q.get('id_new') or '').strip()
     mes_produccion = (q.get('mes_produccion') or '').strip()
@@ -102,8 +108,7 @@ def listar_ordenes_compra(request):
         servicios = servicios.filter(estado=estado)
 
     # 🔎 Filtros de texto
-    if du:
-        servicios = servicios.filter(du__iexact=du)
+    servicios = _filtrar_por_du(servicios, du_raw)
     if id_claro:
         servicios = servicios.filter(id_claro__icontains=id_claro)
     if id_new:
@@ -525,9 +530,7 @@ def exportar_ordenes_compra_excel(request):
         estado__in=estados_validos
     ).order_by('-fecha_creacion')
 
-    if du:
-        du = du.strip().upper().replace('DU', '')
-        servicios = servicios.filter(du__iexact=du)
+    servicios = _filtrar_por_du(servicios, du)
     if id_claro:
         servicios = servicios.filter(id_claro__icontains=id_claro)
     if id_new:
@@ -631,14 +634,7 @@ def listar_facturas(request):
     mes_produccion = (request.GET.get("mes_produccion", "") or "").strip()
     estado = (request.GET.get("estado", "") or "").strip()
 
-    # --- DU: normalizar para aceptar "DU00000020", "DU20", "20", etc.
-    if du_raw:
-        du_digits = re.sub(r"\D+", "", du_raw.upper())  # solo dígitos
-        if du_digits:
-            facturas = facturas.filter(
-                Q(orden_compra__du__du__iexact=du_digits) |
-                Q(orden_compra__du__du__endswith=du_digits)
-            )
+    facturas = _filtrar_por_du(facturas, du_raw, campo="orden_compra__du__du")
 
     if id_claro:
         facturas = facturas.filter(

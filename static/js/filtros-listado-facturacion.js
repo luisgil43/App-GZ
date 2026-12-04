@@ -33,6 +33,9 @@
 
       filas.replaceChildren(...nuevasFilas.children);
       paginacion.replaceChildren(...nuevaPaginacion.children);
+      const exportar = document.getElementById("exportar-listado-filtrado");
+      const nuevoExportar = html.getElementById("exportar-listado-filtrado");
+      if (exportar && nuevoExportar) exportar.href = nuevoExportar.getAttribute("href");
       history.replaceState(history.state, "", url);
       filas.dispatchEvent(new Event("listado:actualizado", {bubbles: true}));
     } catch (error) {

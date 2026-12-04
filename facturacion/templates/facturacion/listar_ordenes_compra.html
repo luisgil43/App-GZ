@@ -54,7 +54,7 @@
        class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-xl text-sm">
       + Importar OC
     </a>
-    <a href="{% url 'facturacion:exportar_ordenes_compra' %}?du={{ filtros.du }}&id_claro={{ filtros.id_claro }}&id_new={{ filtros.id_new }}&mes_produccion={{ filtros.mes_produccion }}&estado={{ filtros.estado }}" 
+    <a id="exportar-listado-filtrado" href="{% url 'facturacion:exportar_ordenes_compra' %}{% querystring page=None cantidad=None %}"
        class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm">
       📥 Exportar Excel
     </a>

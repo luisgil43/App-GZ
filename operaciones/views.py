@@ -5268,20 +5268,10 @@ def listar_servicios_supervisor(request):
         return ", ".join(vals) if vals else "Sin asignar"
 
     def fecha_fin_label(servicio):
-        try:
-            if (
-                servicio.estado == "aprobado_supervisor"
-                and servicio.fecha_aprobacion_supervisor
-            ):
-                return servicio.fecha_aprobacion_supervisor.strftime("%d/%m/%Y %H:%M")
-
-            if servicio.fecha_fin:
-                return servicio.fecha_fin.strftime("%d/%m/%Y %H:%M")
-
-        except Exception:
-            pass
-
-        return "—"
+        fecha = getattr(servicio, "fecha_fin", None)
+        if servicio.estado == "aprobado_supervisor" and servicio.fecha_aprobacion_supervisor:
+            fecha = servicio.fecha_aprobacion_supervisor
+        return timezone.template_localtime(fecha).strftime("%d/%m/%Y") if fecha else "—"
 
     def status_label(servicio):
         if servicio.estado == "aprobado_pendiente":
@@ -5444,6 +5434,9 @@ def listar_servicios_supervisor(request):
 
             values_set = {str(v).strip() for v in values if str(v).strip()}
 
+            if col == "9":
+                values_set = {re.sub(r" \d{2}:\d{2}$", "", valor) for valor in values_set}
+
             if col == "8":
                 # Mantener válidos los enlaces guardados con el orden anterior.
                 values_set.update({
@@ -5514,7 +5507,7 @@ def listar_servicios_supervisor(request):
         elif col == 9:
             hoy = timezone.localdate()
             fechas = {
-                valor: datetime.strptime(valor, "%d/%m/%Y %H:%M")
+                valor: datetime.strptime(valor, "%d/%m/%Y")
                 for valor in vals - {"—", "(Vacías)"}
             }
             recientes = sorted(
