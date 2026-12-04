@@ -7589,6 +7589,10 @@ def finalizar_servicio(request, servicio_id):
     # 3) Si todo ok, mover a revisión de supervisor
     now_ = timezone.now()
     with transaction.atomic():
+        servicio = ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
+        if servicio.estado != "en_progreso":
+            messages.warning(request, "Este servicio ya no está en progreso.")
+            return redirect("operaciones:mis_servicios_tecnico")
         sesion.asignaciones.filter(tecnico_id__in=assigned_ids).update(estado="en_revision_supervisor", finalizado_en=now_)
         sesion.estado = "en_revision_supervisor"
         sesion.save(update_fields=["estado"])

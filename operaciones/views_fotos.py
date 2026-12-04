@@ -53,6 +53,9 @@ from .models import \
 from .models import (EntregableServicio, EvidenciaFoto, PerfilRequerimientoEntregable, RequerimientoEntregable, RequisitoFoto, ServicioCotizado,
                      SesionFotos, SesionFotoTecnico, _site_name_for)
 
+ESTADOS_NOTA_TECNICO = {"asignado", "en_progreso", "rechazado_supervisor"}
+ESTADOS_NOTA_CERRADA = {"aprobado_supervisor", "aprobado_pm", "finalizado"}
+
 # ========== Helpers ==========
 
 from .permisos_fotos import _ORIGEN_CAMARA, archivos_evidencias_habilitados
@@ -2470,9 +2473,10 @@ def upload_evidencias_fotos(request, pk):
 
     requisitos = list(requisitos)
     for r in requisitos:
-        r.foto_requisito_id, r.foto_requisito_nota = fotos_por_titulo.get(
-            _norm_title(r.titulo), (None, ""),
+        r.foto_requisito_id, r.foto_requisito_nota, autor_id = fotos_por_titulo.get(
+            _norm_title(r.titulo), (None, "", None),
         )
+        r.puede_editar_nota = autor_id == request.user.pk and servicio.estado in ESTADOS_NOTA_TECNICO
         r.completed_global = r.foto_requisito_id is not None
 
     locked_ids = [r.id for r in requisitos if r.completed_global and r.uploaded == 0]
@@ -2503,6 +2507,7 @@ def upload_evidencias_fotos(request, pk):
         "servicio": servicio,
         "requisitos": requisitos,
         "evidencias": evidencias,
+        "puede_editar_nota": servicio.estado in ESTADOS_NOTA_TECNICO,
         "locked_ids": locked_ids,
         "faltantes_global": faltantes_global,
         "pendientes_aceptar": pendientes_aceptar,
@@ -2690,8 +2695,49 @@ def _fotos_por_titulo(sesion):
     for titulo, foto_id in evidencias:
         clave = _norm_title(titulo)
         fotos[clave] = max(fotos.get(clave, 0), foto_id)
-    notas = dict(EvidenciaFoto.objects.filter(pk__in=fotos.values()).values_list("pk", "nota"))
-    return {titulo: (foto_id, notas.get(foto_id, "")) for titulo, foto_id in fotos.items()}
+    datos = {
+        foto_id: (foto_id, nota, autor_id)
+        for foto_id, nota, autor_id in EvidenciaFoto.objects.filter(
+            pk__in=fotos.values(),
+        ).values_list("pk", "nota", "tecnico_sesion__tecnico_id")
+    }
+    return {titulo: datos[foto_id] for titulo, foto_id in fotos.items() if foto_id in datos}
+
+
+@login_required
+@rol_requerido("usuario", "admin")
+@require_POST
+@transaction.atomic
+def editar_nota_evidencia(request):
+    foto_id = request.POST.get("foto_id", "")
+    if not re.fullmatch(r"[0-9]{1,18}", foto_id):
+        return JsonResponse({"error": "Selecciona una foto válida."}, status=400)
+    nota = request.POST.get("nota", "").strip()
+    if len(nota) > 3000:
+        return JsonResponse({"error": "La nota admite hasta 3000 caracteres."}, status=400)
+
+    foto = get_object_or_404(
+        EvidenciaFoto.objects.select_related("tecnico_sesion__sesion"), pk=foto_id,
+    )
+    servicio = get_object_or_404(
+        ServicioCotizado.objects.select_for_update(), pk=foto.tecnico_sesion.sesion.servicio_id,
+    )
+    if request.POST.get("modo") == "admin" and request.user.es_admin_general:
+        permitido = servicio.estado not in ESTADOS_NOTA_CERRADA
+    else:
+        if foto.tecnico_sesion.tecnico_id != request.user.pk or not servicio.trabajadores_asignados.filter(
+            pk=request.user.pk,
+        ).exists():
+            return JsonResponse({"error": "Solo puedes editar las notas de tus fotos asignadas."}, status=403)
+        permitido = servicio.estado in ESTADOS_NOTA_TECNICO
+
+    if not permitido:
+        return JsonResponse({"error": "El estado actual del servicio no permite editar la nota."}, status=409)
+
+    actualizadas = EvidenciaFoto.objects.filter(pk=foto.pk).update(nota=nota)
+    if not actualizadas:
+        return JsonResponse({"error": "La foto ya no está disponible."}, status=404)
+    return JsonResponse({"nota": nota})
 
 
 @login_required
@@ -2718,7 +2764,7 @@ def fotos_status_json(request, asignacion_id=None, asig_id=None, *args, **kwargs
     asignacion_id = asignacion_id or asig_id
 
     a = (SesionFotoTecnico.objects
-         .select_related("sesion")
+         .select_related("sesion__servicio")
          .filter(pk=asignacion_id, tecnico=request.user, tecnico__is_active=True,
                  sesion__servicio__trabajadores_asignados=request.user)
          .first())
@@ -2765,12 +2811,13 @@ def fotos_status_json(request, asignacion_id=None, asig_id=None, *args, **kwargs
     )
     requisitos_resp = []
     for r in reqs_tech:
-        foto_id, nota = fotos_por_titulo.get(_norm_title(r["titulo"]), (None, ""))
+        foto_id, nota, autor_id = fotos_por_titulo.get(_norm_title(r["titulo"]), (None, "", None))
         requisitos_resp.append({
             "id": r["id"],
             "global_done": foto_id is not None,
             "foto_id": foto_id,
             "foto_nota": nota,
+            "puede_editar_nota": autor_id == request.user.pk and s.servicio.estado in ESTADOS_NOTA_TECNICO,
         })
 
     # Faltantes globales (solo obligatorios activos por norma)
@@ -2920,11 +2967,11 @@ def _respuesta_foto_con_sello(foto):
     lineas = [date_format(fecha, "d M Y"), coordenadas, *direccion]
 
     y = round(alto * 0.06)
-    borde = max(1, round(tamano * 0.05))
+    borde = max(1, round(tamano * 0.08))
     for texto in lineas:
         dibujo.text(
             (ancho / 2, y), texto, font=fuente, anchor="mt",
-            fill="white", stroke_width=borde, stroke_fill="#333333",
+            fill="white", stroke_width=borde, stroke_fill="#171717",
         )
         y += round(tamano * 1.24)
 
@@ -3069,6 +3116,11 @@ def revisar_sesion_fotos(request, servicio_id):
                 messages.error(request, "Completa los entregables obligatorios antes de aprobar el servicio.")
                 return redirect(f"{revisar_url}?next={next_url}")
             with transaction.atomic():
+                servicio = ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
+                sesion.refresh_from_db(fields=["estado"])
+                if sesion.estado != "en_revision_supervisor" or servicio.estado in ESTADOS_NOTA_CERRADA:
+                    messages.error(request, "Este proyecto ya no está en revisión.")
+                    return redirect(f"{revisar_url}?next={next_url}")
 
                 try:
                     xlsx_path = _xlsx_path_reporte_fotografico(servicio)
@@ -3365,11 +3417,9 @@ def revisar_sesion_fotos(request, servicio_id):
             "total_completadas_revision": total_completadas_revision,
             "total_pendientes_revision": total_pendientes_revision,
             "can_review": can_review,
+            "puede_editar_nota": request.user.es_admin_general and servicio.estado not in ESTADOS_NOTA_CERRADA,
             "faltantes_global": faltantes_global,
             "reporte_listo": bool(servicio.reporte_fotografico),
-            "reporte_url": (
-                servicio.reporte_fotografico.url if servicio.reporte_fotografico else ""
-            ),
             "acta_url": (
                 servicio.acta_aceptacion_pdf.url if servicio.acta_aceptacion_pdf else ""
             ),
@@ -3465,15 +3515,32 @@ def generar_reporte_parcial_proyecto(request, servicio_id: int):
         )
         return redirect('operaciones:fotos_revisar_sesion', servicio_id=servicio.id)
 
-    try:
-        xlsx_path = _xlsx_path_reporte_fotografico(servicio)
-    except Exception as e:
-        messages.error(request, f"No se pudo generar el reporte parcial: {e}")
-        return redirect('operaciones:fotos_revisar_sesion', servicio_id=servicio.id)
+    return _descargar_reporte_fotografico(request, servicio, _excel_filename_parcial(servicio))
 
-    filename = _excel_filename_parcial(servicio)
-    resp = FileResponse(open(xlsx_path, "rb"),
-                        as_attachment=True, filename=filename)
+
+@login_required
+@rol_requerido("supervisor", "admin", "pm")
+@require_safe
+def descargar_reporte_final_proyecto(request, servicio_id: int):
+    servicio = get_object_or_404(
+        ServicioCotizado.objects.filter(reporte_fotografico__isnull=False).exclude(reporte_fotografico=""),
+        pk=servicio_id,
+    )
+    return _descargar_reporte_fotografico(request, servicio, _excel_filename(servicio))
+
+
+def _descargar_reporte_fotografico(request, servicio, nombre):
+    try:
+        ruta = Path(_xlsx_path_reporte_fotografico(servicio))
+        try:
+            archivo = ruta.open("rb")
+        finally:
+            ruta.unlink(missing_ok=True)
+    except Exception as error:
+        messages.error(request, f"No se pudo generar el reporte fotográfico: {error}")
+        return redirect("operaciones:fotos_revisar_sesion", servicio_id=servicio.pk)
+
+    resp = FileResponse(archivo, as_attachment=True, filename=nombre)
     resp["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp["Pragma"] = "no-cache"
     return resp
@@ -3650,11 +3717,21 @@ def _xlsx_path_from_evqs(servicio, ev_qs) -> str:
 
         ws.merge_cells(start_row=top_row, start_column=left_col_idx,
                        end_row=top_row, end_column=left_col_idx + BLOCK_COLS - 1)
-        c_head = ws.cell(row=top_row, column=left_col_idx, value=titulo_req)
+        ancho_titulo = max(1, int(BLOCK_WIDTH_CH * 0.85))
+        lineas_titulo = [
+            linea
+            for parrafo in titulo_req.splitlines()
+            for linea in (wrap(parrafo, width=ancho_titulo, break_on_hyphens=False) or [""])
+        ]
+        c_head = ws.cell(row=top_row, column=left_col_idx, value="\n".join(lineas_titulo))
+        c_head.data_type = "s"
         c_head.alignment = Alignment(
             horizontal="center", vertical="center", wrap_text=True)
         c_head.font = Font(bold=True)
-        _set_rows(top_row, 1, 20)
+        ws.row_dimensions[top_row].height = max(
+            ws.row_dimensions[top_row].height or 0,
+            min(409, 6 + 16 * len(lineas_titulo)),
+        )
         for cc in range(left_col_idx, left_col_idx + BLOCK_COLS):
             ws.cell(row=top_row, column=cc).border = border_all
 
@@ -3834,9 +3911,9 @@ def _prefill_hoja_datos_general(wb: Workbook, servicio: ServicioCotizado) -> Non
     if id_claro:
         sm = SitioMovil.objects.filter(id_claro=id_claro).first()
 
-    alias = (sm.nombre or _site_name_for(servicio) or "").strip()
-    direccion = (sm.direccion or "").strip()
-    comuna = (sm.comuna or "").strip()
+    alias = (getattr(sm, "nombre", None) or _site_name_for(servicio) or "").strip()
+    direccion = (getattr(sm, "direccion", None) or "").strip()
+    comuna = (getattr(sm, "comuna", None) or "").strip()
 
     # Fecha mantención: última finalización de las asignaciones del servicio
     fecha_mant = None
@@ -3865,9 +3942,6 @@ def _prefill_hoja_datos_general(wb: Workbook, servicio: ServicioCotizado) -> Non
 
 
 def _xlsx_path_reporte_fotografico(servicio) -> str:
-    from openpyxl import Workbook
-    wb = _wb_from_template()
-    _prefill_hoja_datos_general(wb, servicio)
     ev_qs = _order_evidencias(
         EvidenciaFoto.objects
         .filter(tecnico_sesion__sesion=servicio.sesion_fotos)

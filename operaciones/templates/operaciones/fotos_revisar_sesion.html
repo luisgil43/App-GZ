@@ -93,7 +93,19 @@
   {% endif %}
 </div>
 
-
+{% if reporte_listo %}
+    <div class="mb-6 p-3 rounded bg-blue-50 text-blue-800 text-sm flex flex-wrap items-center justify-between gap-3">
+      <div>📄 Archivos generados para este proyecto.</div>
+      <div class="flex flex-wrap gap-3">
+          <a href="{% url 'operaciones:descargar_reporte_final_proyecto' s.pk %}"
+             class="px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700">Descargar reporte</a>
+        {% if acta_url %}
+          <a href="{{ acta_url }}" target="_blank" rel="noopener" download
+             class="px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700">Descargar acta</a>
+        {% endif %}
+      </div>
+    </div>
+{% endif %}
 
 <section class="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3"
          aria-labelledby="titulo-adjuntar-entregable">
@@ -191,6 +203,7 @@
   </ul>
 </dialog>
 <script src="{% static 'js/entregables-servicio.js' %}" defer></script>
+<script src="{% static 'js/notas-evidencia.js' %}" defer></script>
 
 <p id="estado-revision-fotos" class="sr-only" role="status"></p>
 <div id="admin-progreso-fotos" class="mb-5 p-4 rounded-xl border border-gray-200 bg-gray-50">
@@ -264,24 +277,6 @@
   {% endif %}
 
 </div>
-{% if reporte_listo %}
-  {% if reporte_url or acta_url %}
-    <div class="mb-6 p-3 rounded bg-blue-50 text-blue-800 text-sm flex items-center justify-between">
-      <div>📄 Archivos generados para este proyecto.</div>
-      <div class="flex gap-3">
-        {% if reporte_url %}
-          <a href="{{ reporte_url }}" target="_blank" rel="noopener" download
-             class="px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700">Descargar reporte</a>
-        {% endif %}
-        {% if acta_url %}
-          <a href="{{ acta_url }}" target="_blank" rel="noopener" download
-             class="px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700">Descargar acta</a>
-        {% endif %}
-      </div>
-    </div>
-  {% endif %}
-{% endif %}
-
 
   <!-- Revisión consolidada por etapa -->
   {% if etapas_revision %}
@@ -440,11 +435,8 @@
     {% endif %}
   {% endif %}
 </div>
-      {% if item.foto.nota %}
-        <div class="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-slate-800">
-          <p class="font-semibold text-sky-900">Nota de la foto</p>
-          <p class="whitespace-pre-wrap break-words">{{ item.foto.nota }}</p>
-        </div>
+      {% if item.foto.nota or puede_editar_nota %}
+        {% include "operaciones/_nota_evidencia.html" with foto_id=item.foto.pk nota=item.foto.nota editable=puede_editar_nota modo="admin" %}
       {% endif %}
     </figcaption>
   </figure>
@@ -570,11 +562,8 @@
     {% endif %}
   {% endif %}
 </div>
-      {% if item.foto.nota %}
-        <div class="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-slate-800">
-          <p class="font-semibold text-sky-900">Nota de la foto</p>
-          <p class="whitespace-pre-wrap break-words">{{ item.foto.nota }}</p>
-        </div>
+      {% if item.foto.nota or puede_editar_nota %}
+        {% include "operaciones/_nota_evidencia.html" with foto_id=item.foto.pk nota=item.foto.nota editable=puede_editar_nota modo="admin" %}
       {% endif %}
     </figcaption>
   </figure>

@@ -1,0 +1,22 @@
+<div data-nota-evidencia {% if ocultar %}hidden{% endif %}
+     class="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-slate-800">
+  <div class="flex items-center justify-between gap-2">
+    <p class="font-semibold text-sky-900">Nota de la foto</p>
+    <button type="button" data-editar-nota aria-label="Editar nota de la foto"
+            title="Editar nota" {% if not editable %}hidden{% endif %}
+            class="rounded-md border border-sky-200 bg-white px-2 py-1 text-sky-900 hover:bg-sky-100">✎</button>
+  </div>
+  <p data-texto-nota class="whitespace-pre-wrap break-words">{{ nota|default_if_none:"" }}</p>
+  <form data-form-nota method="post" action="{% url 'operaciones:fotos_editar_nota' %}" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="foto_id" value="{{ foto_id|default_if_none:'' }}">
+    <input type="hidden" name="modo" value="{{ modo|default:'tecnico' }}">
+    <textarea name="nota" aria-label="Nota de la foto" rows="3" maxlength="3000"
+              class="mt-2 w-full rounded-md border border-sky-200 bg-white px-2 py-1"></textarea>
+    <div class="mt-1 flex flex-wrap gap-2">
+      <button type="submit" class="rounded-md bg-sky-800 px-3 py-1.5 font-semibold text-white">Guardar</button>
+      <button type="button" data-cancelar-nota class="rounded-md px-3 py-1.5 text-sky-900">Cancelar</button>
+    </div>
+  </form>
+  <p data-estado-nota role="status" class="mt-1 text-xs"></p>
+</div>

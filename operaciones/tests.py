@@ -2,7 +2,6 @@ import json
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
 from urllib.parse import urlencode
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
@@ -843,7 +842,10 @@ class EntregableServicioTests(TestCase):
         self.assertContains(respuesta, f'src="{foto}"')
         self.assertContains(respuesta, evidencia.nota)
         self.assertIn(
-            {"id": propio.pk, "global_done": True, "foto_id": evidencia.pk, "foto_nota": evidencia.nota},
+            {
+                "id": propio.pk, "global_done": True, "foto_id": evidencia.pk,
+                "foto_nota": evidencia.nota, "puede_editar_nota": False,
+            },
             self.client.get(estado).json()["requisitos"],
         )
         with patch.object(EvidenciaFoto._meta.get_field("imagen"), "storage", self.almacen):
@@ -862,24 +864,73 @@ class EntregableServicioTests(TestCase):
         self.assertEqual(self.client.get(foto).status_code, 404)
         self.assertEqual(self.client.get(estado).status_code, 404)
 
-    def test_reporte_fotografico_destaca_la_nota_junto_a_la_foto(self):
-        from operaciones.views_fotos import _xlsx_path_reporte_fotografico
-
+    def test_editar_nota_respeta_autoria_y_estado(self):
+        rol, _ = Rol.objects.get_or_create(nombre="usuario")
+        self.tecnico.roles.add(rol)
         asignacion = self.asignar_tecnico_en_proceso()
+        requisito = RequisitoFoto.objects.create(tecnico_sesion=asignacion, titulo="Malla")
+        foto = EvidenciaFoto.objects.create(
+            tecnico_sesion=asignacion, requisito=requisito, imagen="malla.jpg",
+        )
+        url = reverse("operaciones:fotos_editar_nota")
+        self.client.force_login(self.tecnico, backend="django.contrib.auth.backends.ModelBackend")
+
+        def editar(modo, nota):
+            return self.client.post(url, {"foto_id": foto.pk, "modo": modo, "nota": nota},
+                                    HTTP_X_CSRFTOKEN=self.token, HTTP_ACCEPT="application/json")
+
+        pantalla = reverse("operaciones:fotos_upload", args=[asignacion.pk])
+        self.assertContains(self.client.get(pantalla), "Completado")
+        self.assertEqual(editar("tecnico", "Nota del técnico").json()["nota"], "Nota del técnico")
+
+        ServicioCotizado.objects.filter(pk=self.servicio.pk).update(estado="en_revision_supervisor")
+        self.assertEqual(editar("admin", "Intento tras el envío").status_code, 409)
+        self.client.force_login(self.admin, backend="django.contrib.auth.backends.ModelBackend")
+        self.assertEqual(editar("admin", "Nota revisada").json()["nota"], "Nota revisada")
+        ServicioCotizado.objects.filter(pk=self.servicio.pk).update(estado="aprobado_supervisor")
+        self.assertEqual(editar("admin", "Intento tras la aprobación").status_code, 409)
+        foto.refresh_from_db()
+        self.assertEqual(foto.nota, "Nota revisada")
+        self.assertEqual(foto.imagen.name, "malla.jpg")
+
+    def test_reporte_fotografico_destaca_la_nota_junto_a_la_foto(self):
+        asignacion = self.asignar_tecnico_en_proceso()
+        titulo = "Detalle de Fijación de Malla Acmafor con Remache a poste Metálico Ejemplo (1)"
+        requisito = RequisitoFoto.objects.create(tecnico_sesion=asignacion, titulo=titulo, orden=0)
         evidencia = EvidenciaFoto.objects.create(
-            tecnico_sesion=asignacion, imagen="fotos/malla.jpg",
+            tecnico_sesion=asignacion, requisito=requisito, imagen="fotos/malla.jpg",
             nota="Malla revisada.\n" + "Detalle de la inspección. " * 12,
         )
         EvidenciaFoto.objects.create(tecnico_sesion=asignacion, imagen="fotos/segunda.jpg")
         with patch("operaciones.views_fotos._wb_from_template", side_effect=Workbook), patch(
             "operaciones.views_fotos._tmp_jpeg_from_evidencia_reporte", side_effect=FileNotFoundError,
         ):
-            ruta = Path(_xlsx_path_reporte_fotografico(self.servicio))
-        self.addCleanup(ruta.unlink)
+            parcial = self.client.get(reverse("operaciones:generar_reporte_parcial_proyecto", args=[self.servicio.pk]))
+            self.assertEqual(parcial.status_code, 200)
+            libro_parcial = load_workbook(BytesIO(b"".join(parcial.streaming_content)))
+            self.addCleanup(libro_parcial.close)
+            self.assertIn(
+                f"Nota: {evidencia.nota.strip()}",
+                (celda.value for fila in libro_parcial["Fotografias"] for celda in fila),
+            )
+            ServicioCotizado.objects.filter(pk=self.servicio.pk).update(
+                estado="aprobado_supervisor", reporte_fotografico="reportes/anterior.xlsx",
+            )
+            evidencia.nota += "Nota agregada después de generar el archivo."
+            evidencia.save(update_fields=["nota"])
+            respuesta = self.client.get(reverse("operaciones:descargar_reporte_final_proyecto", args=[self.servicio.pk]))
+            self.assertEqual(respuesta.status_code, 200)
 
-        libro = load_workbook(ruta)
+        libro = load_workbook(BytesIO(b"".join(respuesta.streaming_content)))
         self.addCleanup(libro.close)
         hoja = libro["Fotografias"]
+        for hoja_titulos in (libro_parcial["Fotografias"], hoja):
+            encabezado = hoja_titulos["A3"]
+            self.assertEqual(" ".join(encabezado.value.splitlines()), titulo)
+            self.assertIn("\n", encabezado.value)
+            self.assertTrue(encabezado.alignment.wrap_text)
+            self.assertGreaterEqual(hoja_titulos.row_dimensions[3].height, 38)
+            self.assertEqual(hoja_titulos["C3"].value, "Extra")
         celda = next(celda for fila in hoja for celda in fila if celda.value == f"Nota: {evidencia.nota.strip()}")
         self.assertTrue(celda.font.bold)
         self.assertTrue(celda.alignment.wrap_text)

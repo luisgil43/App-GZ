@@ -905,6 +905,9 @@
       tamano -= 1;
     } while (true);
     ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "#171717";
+    ctx.lineWidth = Math.max(2, tamano * 0.12);
+    ctx.lineJoin = "round";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.shadowColor = "rgba(0,0,0,.8)";
@@ -912,6 +915,7 @@
     ctx.shadowOffsetY = Math.max(1, tamano * 0.04);
     let y = canvas.height * 0.06;
     for (const linea of lineas) {
+      ctx.strokeText(linea, canvas.width / 2, y);
       ctx.fillText(linea, canvas.width / 2, y);
       y += tamano * 1.2;
     }

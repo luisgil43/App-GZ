@@ -259,6 +259,7 @@ urlpatterns = [
         name="ir_a_upload_fotos",
     ),
     # Upload del técnico
+    path("fotos/evidencia/nota/", fotos.editar_nota_evidencia, name="fotos_editar_nota"),
     path(
         "fotos/asignacion/<int:pk>/upload/",
         fotos.upload_evidencias_fotos,
@@ -278,6 +279,11 @@ urlpatterns = [
         "fotos/servicio/<int:servicio_id>/reporte-parcial/",
         views_fotos.generar_reporte_parcial_proyecto,
         name="generar_reporte_parcial_proyecto",
+    ),
+    path(
+        "fotos/servicio/<int:servicio_id>/reporte-final/",
+        views_fotos.descargar_reporte_final_proyecto,
+        name="descargar_reporte_final_proyecto",
     ),
     path(
         "operaciones/fotos/servicio/<int:servicio_id>/acta/preview/",
