@@ -8,6 +8,7 @@ import time
 import unicodedata
 import uuid
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlencode
@@ -55,6 +56,10 @@ from .models import (EntregableServicio, EvidenciaFoto, PerfilRequerimientoEntre
 
 ESTADOS_NOTA_TECNICO = {"asignado", "en_progreso", "rechazado_supervisor"}
 ESTADOS_NOTA_CERRADA = {"aprobado_supervisor", "aprobado_pm", "finalizado"}
+ESTADOS_ACTA = {
+    "en_progreso", "en_revision_supervisor", "rechazado_supervisor",
+    "aprobado_supervisor", "aprobado_pm",
+}
 
 # ========== Helpers ==========
 
@@ -3129,14 +3134,7 @@ def revisar_sesion_fotos(request, servicio_id):
 
                     return redirect(f"{revisar_url}?next={next_url}")
 
-                try:
-                    bytes_pdf = _bytes_acta_aceptacion(servicio)
-                except Exception as e:
-                    messages.error(request, f"No se pudo generar el acta: {e}")
-
-                    return redirect(f"{revisar_url}?next={next_url}")
-
-                from .models import _excel_filename, _pdf_filename
+                from .models import _excel_filename
 
                 try:
                     if getattr(servicio.reporte_fotografico, "name", ""):
@@ -3144,15 +3142,7 @@ def revisar_sesion_fotos(request, servicio_id):
                 except Exception:
                     pass
 
-                try:
-                    if getattr(servicio.acta_aceptacion_pdf, "name", ""):
-                        servicio.acta_aceptacion_pdf.delete(save=False)
-                except Exception:
-                    pass
-
                 excel_name = _excel_filename(servicio)
-
-                pdf_name = _pdf_filename(servicio, servicio.documento_compra or "DOC")
 
                 try:
                     with open(xlsx_path, "rb") as f:
@@ -3168,11 +3158,15 @@ def revisar_sesion_fotos(request, servicio_id):
                     except Exception:
                         pass
 
-                servicio.acta_aceptacion_pdf.save(
-                    pdf_name,
-                    ContentFile(bytes_pdf),
-                    save=False,
-                )
+                orden, faltantes_acta = _orden_para_acta(servicio)
+                acta_guardada = False
+                if not faltantes_acta:
+                    try:
+                        _guardar_acta_con_oc(servicio, orden)
+                    except Exception:
+                        messages.warning(request, "No se pudo guardar el acta. Puedes intentar generarla desde la revisión.")
+                    else:
+                        acta_guardada = True
 
                 servicio.estado = "aprobado_supervisor"
                 servicio.supervisor_aprobo = request.user
@@ -3183,6 +3177,7 @@ def revisar_sesion_fotos(request, servicio_id):
                     update_fields=[
                         "reporte_fotografico",
                         "acta_aceptacion_pdf",
+                        "acta_huella_oc",
                         "estado",
                         "supervisor_aprobo",
                         "fecha_aprobacion_supervisor",
@@ -3195,9 +3190,12 @@ def revisar_sesion_fotos(request, servicio_id):
 
                 sesion.asignaciones.filter(tecnico_id__in=servicio.trabajadores_asignados.values_list("id", flat=True)).update(estado="aprobado_supervisor")
 
-                messages.success(
-                    request, "Proyecto aprobado. Informe y acta generados."
-                )
+                if faltantes_acta:
+                    messages.warning(request, f"Acta pendiente. Falta: {', '.join(faltantes_acta)}.")
+                mensaje = "Proyecto aprobado. Reporte fotográfico generado."
+                if acta_guardada:
+                    mensaje += " Acta disponible para descargar."
+                messages.success(request, mensaje)
 
                 return redirect(next_url)
 
@@ -3396,6 +3394,8 @@ def revisar_sesion_fotos(request, servicio_id):
     # ==========================================================
     # RENDER
     # ==========================================================
+    orden_acta, faltantes_acta = _orden_para_acta(servicio)
+    acta_vigente = not faltantes_acta and _acta_coincide_con_oc(servicio, orden_acta)
     return render(
         request,
         "operaciones/fotos_revisar_sesion.html",
@@ -3420,9 +3420,9 @@ def revisar_sesion_fotos(request, servicio_id):
             "puede_editar_nota": request.user.es_admin_general and servicio.estado not in ESTADOS_NOTA_CERRADA,
             "faltantes_global": faltantes_global,
             "reporte_listo": bool(servicio.reporte_fotografico),
-            "acta_url": (
-                servicio.acta_aceptacion_pdf.url if servicio.acta_aceptacion_pdf else ""
-            ),
+            "acta_disponible": servicio.estado in ESTADOS_ACTA,
+            "acta_vigente": acta_vigente,
+            "faltantes_acta": faltantes_acta,
             "next_url": next_url,
         },
     )
@@ -4051,132 +4051,97 @@ def _onecell_anchor_compat(col_idx0, row_idx0, off_x_px, off_y_px, w_px, h_px):
         return OneCellAnchor(_from=anchor, ext=extent, editAs="oneCell")
 
 
+def _orden_para_acta(servicio):
+    from facturacion.models import OrdenCompraFacturacion
+
+    orden = OrdenCompraFacturacion.objects.filter(du=servicio).order_by("-creado", "-pk").first()
+    if orden is None:
+        return None, ["orden de compra asociada"]
+
+    faltantes = []
+    if not (orden.orden_compra or "").strip():
+        faltantes.append("número de orden de compra")
+    if not (orden.pos or "").strip() or orden.pos.strip() == "0":
+        faltantes.append("posición de la OC")
+    if not orden.precio_unitario or orden.precio_unitario < 0:
+        faltantes.append("precio unitario")
+    if not orden.monto or orden.monto < 0:
+        faltantes.append("monto de la OC")
+    return orden, faltantes
+
+
+def _huella_oc_acta(orden):
+    campos = [orden.orden_compra.strip(), orden.pos.strip(), str(orden.precio_unitario), str(orden.monto)]
+    return sha256(json.dumps(campos).encode()).hexdigest()
+
+
+def _acta_coincide_con_oc(servicio, orden):
+    return bool(servicio.acta_aceptacion_pdf and servicio.acta_huella_oc == _huella_oc_acta(orden))
+
+
+def _guardar_acta_con_oc(servicio, orden):
+    from .models import _pdf_filename
+
+    if _acta_coincide_con_oc(servicio, orden):
+        return
+
+    huella = _huella_oc_acta(orden)
+    nombre = _pdf_filename(servicio, orden.orden_compra.strip())
+    archivo = f"{Path(nombre).stem}_{huella[:12]}.pdf"
+    servicio.acta_aceptacion_pdf.save(archivo, ContentFile(_bytes_acta_aceptacion(servicio, orden)), save=False)
+    servicio.acta_huella_oc = huella
+
+
 @login_required
-@rol_requerido('supervisor', 'admin', 'pm')
+@rol_requerido("supervisor", "admin", "pm")
+@require_safe
 def generar_acta_preview(request, servicio_id: int):
-    """
-    Genera el ACTA en PDF.
-
-    Modos:
-      - Preview (por defecto): muestra inline sin guardar.
-      - Guardar/Reemplazar (si ?save=1 o si hay OC y el servicio está aprobado):
-        guarda el PDF nuevo en `acta_aceptacion_pdf`, borrando el archivo previo si existía.
-
-    Notas:
-      - Si hay OC asociada, se fuerza la regeneración para que el PDF incluya sus datos.
-      - IMPORTANTE: no agregar query params a URLs prefirmadas (S3/Wasabi), rompe la firma.
-    """
-    import io
-
-    from django.contrib import messages
-    from django.core.files.base import ContentFile
-    from django.http import FileResponse
-    from django.shortcuts import get_object_or_404, redirect
+    from .models import _pdf_filename
 
     servicio = get_object_or_404(ServicioCotizado, pk=servicio_id)
+    orden, faltantes = _orden_para_acta(servicio)
+    if servicio.estado in ESTADOS_ACTA and not faltantes and _acta_coincide_con_oc(servicio, orden):
+        return FileResponse(
+            servicio.acta_aceptacion_pdf.open("rb"),
+            as_attachment=True,
+            filename=_pdf_filename(servicio, orden.orden_compra.strip()),
+            content_type="application/pdf",
+        )
+    messages.info(request, "El acta debe generarse desde la revisión con la OC vigente.")
+    return redirect("operaciones:fotos_revisar_sesion", servicio_id=servicio.pk)
 
-    # Estados permitidos para ver/generar el acta (preview/guardar)
-    estados_permitidos = {
-        'en_progreso',
-        'en_revision_supervisor',
-        'rechazado_supervisor',
-        'aprobado_supervisor',
-        'aprobado_pm',
-    }
-    if servicio.estado not in estados_permitidos:
+
+@login_required
+@rol_requerido("supervisor", "admin", "pm")
+@require_POST
+@transaction.atomic
+def generar_acta_proyecto(request, servicio_id: int):
+    servicio = get_object_or_404(ServicioCotizado.objects.select_for_update(), pk=servicio_id)
+    revision = reverse("operaciones:fotos_revisar_sesion", args=[servicio.pk])
+    if servicio.estado not in ESTADOS_ACTA:
         messages.error(request, "El acta no está disponible para este estado.")
-        return redirect('operaciones:fotos_revisar_sesion', servicio_id=servicio.id)
+        return redirect(revision)
 
-    # Flags de query
-    save_flag = str(request.GET.get("save", "")).lower() in {"1", "true", "on", "yes", "si", "sí"}
-    force = request.GET.get("force")
+    orden, faltantes = _orden_para_acta(servicio)
+    if faltantes:
+        messages.warning(request, f"Acta pendiente. Falta: {', '.join(faltantes)}.")
+        return redirect(revision)
 
-    # Detectar si existe OC (du puede ser FK o texto)
-    oc_exists = False
     try:
-        from facturacion.models import OrdenCompraFacturacion
-        try:
-            # Caso 1: du es FK a ServicioCotizado
-            oc_exists = OrdenCompraFacturacion.objects.filter(du=servicio).exists()
-        except Exception:
-            # Caso 2: du es texto/código (ej. "DU1234")
-            du_val = getattr(servicio, 'du', None)
-            if du_val:
-                oc_exists = OrdenCompraFacturacion.objects.filter(du=du_val).exists()
+        _guardar_acta_con_oc(servicio, orden)
     except Exception:
-        pass
+        messages.error(request, "No se pudo generar el acta. Intenta nuevamente.")
+        return redirect(revision)
 
-    # Si vamos a guardar, forzamos regeneración
-    if save_flag:
-        force = "1"
+    ServicioCotizado.objects.filter(pk=servicio.pk).update(
+        acta_aceptacion_pdf=servicio.acta_aceptacion_pdf.name,
+        acta_huella_oc=servicio.acta_huella_oc,
+    )
+    messages.success(request, "Acta generada. Ya puedes descargarla.")
+    return redirect(revision)
 
-    # Si no se pidió force y existe OC, forzamos regeneración para incluirla
-    if not force and oc_exists:
-        force = "1"
 
-    # Auto-guardar cuando hay OC y el servicio ya está aprobado
-    if oc_exists and servicio.estado in {"aprobado_supervisor", "aprobado_pm"}:
-        save_flag = True
-        force = "1"
-
-    # Si hay PDF previo y NO se fuerza y NO vamos a guardar, servimos el ya existente
-    if getattr(servicio.acta_aceptacion_pdf, "name", "") and not force and not save_flag:
-        return redirect(servicio.acta_aceptacion_pdf.url)
-
-    # Generar bytes del acta (regeneramos en force/save_flag)
-    try:
-        pdf_bytes = _bytes_acta_aceptacion(servicio)
-    except Exception as e:
-        messages.error(request, f"No se pudo generar el acta: {e}")
-        return redirect('operaciones:fotos_revisar_sesion', servicio_id=servicio.id)
-
-    # Determinar nombre de archivo preferentemente con la OC
-    from .models import _pdf_filename
-    doc_compra_for_name = getattr(servicio, "documento_compra", None)
-    if not doc_compra_for_name:
-        try:
-            from facturacion.models import OrdenCompraFacturacion
-            oc = None
-            try:
-                oc = (OrdenCompraFacturacion.objects
-                      .filter(du=servicio).order_by("-creado").first())
-            except Exception:
-                du_val = getattr(servicio, 'du', None)
-                if du_val:
-                    oc = (OrdenCompraFacturacion.objects
-                          .filter(du=du_val).order_by("-creado").first())
-            if oc and getattr(oc, "orden_compra", None):
-                doc_compra_for_name = oc.orden_compra
-        except Exception:
-            pass
-    filename = _pdf_filename(servicio, doc_compra_for_name or "DOC")
-
-    # Guardar (reemplazar) o mostrar inline
-    if save_flag:
-        old_name = getattr(servicio.acta_aceptacion_pdf, "name", "") or None
-
-        # Borramos el archivo anterior si existe (por si el storage no sobreescribe)
-        if old_name:
-            try:
-                servicio.acta_aceptacion_pdf.storage.delete(old_name)
-            except Exception:
-                pass
-
-        # Guardar bytes en el FileField (el storage decide si sobreescribe o versiona)
-        servicio.acta_aceptacion_pdf.save(filename, ContentFile(pdf_bytes), save=True)
-
-        messages.success(request, "Acta actualizada y guardada correctamente.")
-        # ⚠️ No agregar parámetros a la URL prefirmada
-        return redirect(servicio.acta_aceptacion_pdf.url)
-
-    # Preview inline (sin guardar en el modelo)
-    resp = FileResponse(io.BytesIO(pdf_bytes), content_type="application/pdf")
-    resp["Content-Disposition"] = f'inline; filename="{filename}"'
-    resp["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    resp["Pragma"] = "no-cache"
-    return resp
-
-def _bytes_acta_aceptacion(servicio) -> bytes:
+def _bytes_acta_aceptacion(servicio, orden) -> bytes:
     """
     Genera el ACTA PDF:
     - Título subrayado
@@ -4206,20 +4171,10 @@ def _bytes_acta_aceptacion(servicio) -> bytes:
     nombre_sitio = _site_name_for(servicio) or ""
     detalle_serv = "Mantencion Correctiva"
 
-    try:
-        from facturacion.models import OrdenCompraFacturacion
-        oc = (OrdenCompraFacturacion.objects
-              .filter(du=servicio).order_by("-creado").first())
-    except Exception:
-        oc = None
-
-    doc_compra = (getattr(servicio, "documento_compra", None)
-                  or (oc.orden_compra if oc else "")
-                  or "—")
-    pos_oc = oc.pos if oc and oc.pos else "0"
-    precio_unitario = float(
-        oc.precio_unitario) if oc and oc.precio_unitario is not None else 0.0
-    monto = float(oc.monto) if oc and oc.monto is not None else 0.0
+    doc_compra = orden.orden_compra.strip()
+    pos_oc = orden.pos.strip()
+    precio_unitario = orden.precio_unitario
+    monto = orden.monto
     monto_pendiente = 0.0
 
     def fmt_uf(x: float) -> str:

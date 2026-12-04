@@ -17,6 +17,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from facturacion.models import OrdenCompraFacturacion
 from openpyxl import Workbook, load_workbook
 from PIL import Image
 from usuarios.models import Rol
@@ -300,6 +301,65 @@ class EntregableServicioTests(TestCase):
         return SesionFotoTecnico.objects.create(
             sesion=sesion, tecnico=self.tecnico, estado="en_proceso",
         )
+
+    def test_acta_pendiente_se_genera_con_la_oc_cargada_despues(self):
+        ServicioCotizado.objects.filter(pk=self.servicio.pk).update(estado="en_revision_supervisor")
+        SesionFotos.objects.create(servicio=self.servicio, estado="en_revision_supervisor")
+        generar = reverse("operaciones:generar_acta_proyecto", args=[self.servicio.pk])
+        descargar = reverse("operaciones:generar_acta_preview", args=[self.servicio.pk])
+
+        with patch.object(ServicioCotizado._meta.get_field("reporte_fotografico"), "storage", self.almacen), patch.object(
+            ServicioCotizado._meta.get_field("acta_aceptacion_pdf"), "storage", self.almacen,
+        ), patch("operaciones.views_fotos._bytes_acta_aceptacion", return_value=b"%PDF-1.4") as pdf:
+            respuesta = self.client.post(self.revision, {"accion": "aprobar"}, HTTP_X_CSRFTOKEN=self.token)
+            self.assertEqual(respuesta.status_code, 302)
+            self.servicio.refresh_from_db()
+            self.assertEqual(self.servicio.estado, "aprobado_supervisor")
+            self.assertTrue(self.servicio.reporte_fotografico)
+            self.assertFalse(self.servicio.acta_aceptacion_pdf)
+            self.assertContains(self.client.get(self.revision), "Acta pendiente")
+            respuesta = self.client.get(self.revision)
+            self.assertContains(respuesta, "Generar acta PDF", count=1)
+            self.assertNotContains(respuesta, "Descargar acta PDF")
+            pdf.assert_not_called()
+
+            OrdenCompraFacturacion.objects.create(du=self.servicio, orden_compra="450001")
+            self.client.post(generar, HTTP_X_CSRFTOKEN=self.token)
+            pdf.assert_not_called()
+
+            orden = self.servicio.ordenes_compra.get()
+            OrdenCompraFacturacion.objects.filter(pk=orden.pk).update(pos="10", precio_unitario=12, monto=24)
+            self.assertEqual(self.client.post(generar, HTTP_X_CSRFTOKEN=self.token).status_code, 302)
+            self.servicio.refresh_from_db()
+            self.assertEqual(self.servicio.estado, "aprobado_supervisor")
+            self.assertTrue(self.servicio.acta_aceptacion_pdf)
+            respuesta = self.client.get(self.revision)
+            self.assertContains(respuesta, "Descargar acta PDF", count=1)
+            self.assertNotContains(respuesta, "Generar acta PDF")
+            respuesta = self.client.get(descargar)
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertTrue(respuesta["Content-Disposition"].startswith("attachment;"))
+            self.assertEqual(b"".join(respuesta.streaming_content), b"%PDF-1.4")
+            pdf.assert_called_once()
+
+            OrdenCompraFacturacion.objects.filter(pk=orden.pk).update(monto=30)
+            self.assertContains(self.client.get(self.revision), "Generar acta PDF")
+            self.assertRedirects(self.client.get(descargar), self.revision, fetch_redirect_response=False)
+
+            ServicioCotizado.objects.filter(pk=self.otro_servicio.pk).update(estado="en_revision_supervisor")
+            SesionFotos.objects.create(servicio=self.otro_servicio, estado="en_revision_supervisor")
+            OrdenCompraFacturacion.objects.create(
+                du=self.otro_servicio, orden_compra="450002", pos="20", precio_unitario=15, monto=30,
+            )
+            revision = reverse("operaciones:fotos_revisar_sesion", args=[self.otro_servicio.pk])
+            self.assertEqual(self.client.post(revision, {"accion": "aprobar"}, HTTP_X_CSRFTOKEN=self.token).status_code, 302)
+            self.otro_servicio.refresh_from_db()
+            self.assertEqual(self.otro_servicio.estado, "aprobado_supervisor")
+            self.assertTrue(self.otro_servicio.acta_aceptacion_pdf)
+            respuesta = self.client.get(revision)
+            self.assertContains(respuesta, "Descargar acta PDF", count=1)
+            self.assertNotContains(respuesta, "Generar acta PDF")
+            self.assertEqual(pdf.call_count, 2)
 
     def test_guarda_entregables_grandes_con_el_mismo_storage_de_fotos(self):
         tamano = 80 * 1024 * 1024

@@ -44,12 +44,21 @@
 <!-- Acciones -->
 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
   <div class="flex flex-wrap gap-2">
-    {# ✅ Acta (PDF): SIEMPRE visible, esté o no aprobado #}
-   <a href="{% url 'operaciones:generar_acta_preview' s.id %}?force=1&save=1"
-   target="_blank" rel="noopener"
-   class="inline-flex items-center px-4 py-2 rounded shadow bg-emerald-600 hover:bg-emerald-700 text-white">
-  🧾 Acta (PDF)
-</a>
+    {% if acta_disponible %}
+      {% if acta_vigente %}
+        <a href="{% url 'operaciones:generar_acta_preview' s.pk %}"
+           class="inline-flex items-center rounded bg-emerald-600 px-4 py-2 text-white shadow hover:bg-emerald-700">
+          Descargar acta PDF
+        </a>
+      {% else %}
+        <form action="{% url 'operaciones:generar_acta_proyecto' s.pk %}" method="post">
+          {% csrf_token %}
+          <button class="inline-flex items-center rounded bg-emerald-600 px-4 py-2 text-white shadow hover:bg-emerald-700">
+            Generar acta PDF
+          </button>
+        </form>
+      {% endif %}
+    {% endif %}
 
     {# 📸 Reporte parcial: solo antes de que quede aprobado #}
     {% if s.estado == 'en_progreso' or s.estado == 'en_revision_supervisor' or s.estado == 'rechazado_supervisor' %}
@@ -93,16 +102,18 @@
   {% endif %}
 </div>
 
+{% if acta_disponible and faltantes_acta %}
+  <p class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+    Acta pendiente. Falta {{ faltantes_acta|join:", " }}.
+  </p>
+{% endif %}
+
 {% if reporte_listo %}
     <div class="mb-6 p-3 rounded bg-blue-50 text-blue-800 text-sm flex flex-wrap items-center justify-between gap-3">
       <div>📄 Archivos generados para este proyecto.</div>
       <div class="flex flex-wrap gap-3">
           <a href="{% url 'operaciones:descargar_reporte_final_proyecto' s.pk %}"
              class="px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700">Descargar reporte</a>
-        {% if acta_url %}
-          <a href="{{ acta_url }}" target="_blank" rel="noopener" download
-             class="px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700">Descargar acta</a>
-        {% endif %}
       </div>
     </div>
 {% endif %}

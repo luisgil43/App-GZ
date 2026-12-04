@@ -291,6 +291,11 @@ urlpatterns = [
         name="generar_acta_preview",
     ),
     path(
+        "fotos/servicio/<int:servicio_id>/generar-acta/",
+        views_fotos.generar_acta_proyecto,
+        name="generar_acta_proyecto",
+    ),
+    path(
         "servicios/<int:pk>/reabrir/", views.reabrir_servicio, name="reabrir_servicio"
     ),
     path(

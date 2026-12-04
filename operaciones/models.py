@@ -495,6 +495,7 @@ class ServicioCotizado(models.Model):
     )
 
     # Datos para el acta
+    acta_huella_oc = models.CharField(max_length=64, blank=True, default="")
     monto_uf = models.DecimalField(
         max_digits=12,
         decimal_places=2,
