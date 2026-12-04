@@ -1052,6 +1052,11 @@
                 {% endif %}
 
                 {% if servicio.estado == 'aprobado_pendiente' %}
+                  <a href="{% url 'operaciones:fotos_configurar_requisitos' servicio.id %}?next={{ request.get_full_path|urlencode }}"
+                     class="text-sky-700 hover:underline block">
+                    📋 Requerimientos fotos
+                  </a>
+
                   <a href="{% url 'operaciones:asignar_cotizacion' servicio.pk %}?next={{ request.get_full_path|urlencode }}&modo=reasignar"
                      class="text-blue-600 hover:underline block">
                     👥 Asignar

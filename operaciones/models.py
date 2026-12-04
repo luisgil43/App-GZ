@@ -683,6 +683,7 @@ class SesionFotos(models.Model):
     estado = models.CharField(
         max_length=32, choices=ESTADOS, default='asignado')
     proyecto_especial = models.BooleanField(default=False)
+    requisitos_preasignacion = models.JSONField(default=list, blank=True)
 
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)
@@ -778,6 +779,10 @@ class RequisitoFoto(models.Model):
 class EvidenciaFoto(models.Model):
     tecnico_sesion = models.ForeignKey(
         SesionFotoTecnico, on_delete=models.CASCADE, related_name='evidencias'
+    )
+    cargada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="evidencias_cargadas_desde_revision",
     )
     requisito = models.ForeignKey(
         RequisitoFoto, on_delete=models.SET_NULL, null=True, blank=True, related_name='evidencias'

@@ -5096,7 +5096,7 @@ def advertencia_cotizaciones_omitidas(request):
 
 
 @login_required
-@rol_requerido("supervisor", "admin", "facturacion", "pm")
+@rol_requerido("supervisor", "admin", "facturacion", "pm", "om")
 def listar_servicios_supervisor(request):
     """
     Vista Servicios Disponibles - Supervisor.

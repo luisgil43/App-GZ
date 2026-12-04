@@ -169,6 +169,58 @@ class ConfigurarRequerimientosTests(TestCase):
             content_type="application/x-www-form-urlencoded",
         )
 
+    def test_supervisor_y_om_cargan_evidencia_sin_ser_tecnicos(self):
+        requisito = RequisitoFoto.objects.create(
+            tecnico_sesion=self.asignaciones[0], titulo="Foto de acceso", etapa="antes",
+        )
+        url = reverse("operaciones:fotos_revisar_sesion", args=[self.servicio.pk])
+        foto = BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(foto, "PNG")
+
+        with TemporaryDirectory() as carpeta, patch.object(
+            EvidenciaFoto._meta.get_field("imagen"), "storage", FileSystemStorage(location=carpeta),
+        ):
+            for nombre_rol in ("supervisor", "om"):
+                rol, _ = Rol.objects.get_or_create(nombre=nombre_rol)
+                operador = get_user_model().objects.create_user(username=f"carga_revision_{nombre_rol}")
+                operador.roles.add(rol)
+                self.client.force_login(operador, backend="django.contrib.auth.backends.ModelBackend")
+                respuesta = self.client.post(url, {
+                    "csrfmiddlewaretoken": self.token, "accion": "cargar_foto_requerimiento",
+                    "requisito_id": requisito.pk, "nota": "Apoyo desde revisión",
+                    "foto": SimpleUploadedFile("foto.png", foto.getvalue(), content_type="image/png"),
+                })
+                self.assertEqual(respuesta.status_code, 302)
+                evidencia = EvidenciaFoto.objects.get(cargada_por=operador)
+                self.assertEqual(evidencia.requisito_id, requisito.pk)
+                self.assertFalse(self.servicio.trabajadores_asignados.filter(pk=operador.pk).exists())
+            self.assertEqual(requisito.evidencias.count(), 2)
+            revision = self.client.get(url)
+            self.assertContains(revision, "Apoyo desde revisión")
+            self.assertContains(revision, "Cargada desde revisión por")
+
+    def test_prepara_requerimientos_antes_de_asignar(self):
+        from operaciones.views_fotos import _get_or_create_sesion
+
+        servicio = ServicioCotizado.objects.create(
+            mes_produccion="11/2026", detalle_tarea="Mantenimiento", monto_cotizado=0,
+            estado="aprobado_pendiente",
+        )
+        self.url = reverse("operaciones:fotos_configurar_requisitos", args=[servicio.pk])
+        respuesta = self.guardar(requerimientos=json.dumps([
+            ["", "Foto de acceso", "0", "1", "antes"],
+        ]))
+        self.assertRedirects(respuesta, self.destino, fetch_redirect_response=False)
+        self.assertContains(self.client.get(self.url), "Foto de acceso")
+        self.assertFalse(servicio.trabajadores_asignados.exists())
+        servicio.trabajadores_asignados.add(self.asignaciones[0].tecnico, self.asignaciones[1].tecnico)
+
+        sesion = _get_or_create_sesion(servicio)
+        for asignacion in sesion.asignaciones.all():
+            requisito = asignacion.requisitos.get()
+            self.assertEqual(requisito.titulo, "Foto de acceso")
+            self.assertEqual(requisito.etapa, "antes")
+
     def test_agregar_fila_a_una_lista_de_200_requerimientos(self):
         for asignacion in self.asignaciones:
             RequisitoFoto.objects.bulk_create([

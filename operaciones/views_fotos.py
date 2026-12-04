@@ -1,6 +1,7 @@
 # operaciones/views_fotos.py
 import io
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -25,7 +26,7 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Count  # ya lo tienes importado arriba
 from django.db.models import Case, IntegerField, Max, Prefetch, Value, When
-from django.http import (FileResponse, HttpResponse, HttpResponseBadRequest,
+from django.http import (FileResponse, Http404, HttpResponse, HttpResponseBadRequest,
                          JsonResponse)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -53,6 +54,8 @@ from .models import \
     SitioMovil  # para traer ID SITES, dirección, comuna, región
 from .models import (EntregableServicio, EvidenciaFoto, PerfilRequerimientoEntregable, RequerimientoEntregable, RequisitoFoto, ServicioCotizado,
                      SesionFotos, SesionFotoTecnico, _site_name_for)
+
+logger = logging.getLogger(__name__)
 
 ESTADOS_NOTA_TECNICO = {"asignado", "en_progreso", "rechazado_supervisor"}
 ESTADOS_NOTA_CERRADA = {"aprobado_supervisor", "aprobado_pm", "finalizado"}
@@ -95,6 +98,9 @@ def _get_or_create_sesion(servicio: ServicioCotizado) -> SesionFotos:
             .order_by("orden", "id")
         )
 
+    if not canon_reqs and sesion.requisitos_preasignacion:
+        canon_reqs = [RequisitoFoto(**datos) for datos in sesion.requisitos_preasignacion]
+
     for user in servicio.trabajadores_asignados.all():
         if user.id in existentes:
             continue
@@ -115,6 +121,7 @@ def _get_or_create_sesion(servicio: ServicioCotizado) -> SesionFotos:
                     tecnico_sesion=a_nueva,
                     titulo=r.titulo,
                     descripcion=r.descripcion,
+                    etapa=r.etapa,
                     obligatorio=r.obligatorio,
                     orden=r.orden,
                     activo=True,
@@ -127,6 +134,10 @@ def _get_or_create_sesion(servicio: ServicioCotizado) -> SesionFotos:
 
         # Limpieza por si ya existían duplicados
         _dedupe_requisitos(a_nueva)
+
+    if sesion.requisitos_preasignacion and sesion.asignaciones.exists():
+        sesion.requisitos_preasignacion = []
+        sesion.save(update_fields=["requisitos_preasignacion"])
 
     # Limpia asignaciones huérfanas si se desasignó un técnico
     return sesion
@@ -311,6 +322,9 @@ def configurar_requisitos(request, servicio_id):
             canonical = requisitos
             break
 
+    if not asignaciones:
+        canonical = [RequisitoFoto(**datos) for datos in sesion.requisitos_preasignacion]
+
     # --------------------------------------------------
     # GUARDAR Y REPLICAR REQUERIMIENTOS
     # --------------------------------------------------
@@ -383,6 +397,10 @@ def configurar_requisitos(request, servicio_id):
             desired_norms = {x[4] for x in desired}
 
             with transaction.atomic():
+                ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
+                sesion = _get_or_create_sesion(servicio)
+                asignaciones = list(sesion.asignaciones.all())
+
 
                 sesion.proyecto_especial = bool(
                     request.POST.get("proyecto_especial")
@@ -391,6 +409,13 @@ def configurar_requisitos(request, servicio_id):
                 sesion.save(
                     update_fields=["proyecto_especial"]
                 )
+
+                if not asignaciones:
+                    sesion.requisitos_preasignacion = [
+                        {"titulo": titulo, "orden": orden, "obligatorio": obligatorio, "etapa": etapa}
+                        for _, orden, titulo, obligatorio, _, etapa in desired
+                    ]
+                    sesion.save(update_fields=["requisitos_preasignacion"])
 
                 for a in asignaciones:
 
@@ -766,6 +791,7 @@ def configurar_requisitos(request, servicio_id):
             "servicio": servicio,
             "sesion": sesion,
             "requirements": canonical,
+            "sin_asignaciones": not asignaciones,
             "form_requerimiento_entregable": RequerimientoEntregableForm(),
             "requerimientos_entregables": servicio.requerimientos_entregables.select_related("formato", "entrega"),
             "is_special": bool(
@@ -1746,8 +1772,8 @@ def importar_requisitos(request, servicio_id):
 
         with transaction.atomic():
 
+            ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
             if documentos:
-                ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
                 requisitos_por_nombre = {
                     _norm_title(requisito.titulo): requisito
                     for requisito in servicio.requerimientos_entregables.all()
@@ -1774,6 +1800,21 @@ def importar_requisitos(request, servicio_id):
             total_omitidos = 0
             total_reactivados = 0
             total_actualizados = 0
+
+            if sesion and not asignaciones:
+                previos = {_norm_title(fila["titulo"]): fila for fila in sesion.requisitos_preasignacion}
+                orden_siguiente = max((fila["orden"] for fila in previos.values()), default=-1) + 1
+                for _, titulo, obligatorio, etapa in normalized:
+                    clave = _norm_title(titulo)
+                    if clave in previos:
+                        previos[clave].update(obligatorio=obligatorio, etapa=etapa)
+                        total_actualizados += 1
+                    else:
+                        previos[clave] = dict(titulo=titulo, orden=orden_siguiente, obligatorio=obligatorio, etapa=etapa)
+                        orden_siguiente += 1
+                        total_creados += 1
+                sesion.requisitos_preasignacion = list(previos.values())
+                sesion.save(update_fields=["requisitos_preasignacion"])
 
             for a in asignaciones:
 
@@ -2730,7 +2771,7 @@ def editar_nota_evidencia(request):
     if request.POST.get("modo") == "admin" and request.user.es_admin_general:
         permitido = servicio.estado not in ESTADOS_NOTA_CERRADA
     else:
-        if foto.tecnico_sesion.tecnico_id != request.user.pk or not servicio.trabajadores_asignados.filter(
+        if foto.cargada_por_id is not None or foto.tecnico_sesion.tecnico_id != request.user.pk or not servicio.trabajadores_asignados.filter(
             pk=request.user.pk,
         ).exists():
             return JsonResponse({"error": "Solo puedes editar las notas de tus fotos asignadas."}, status=403)
@@ -2852,7 +2893,7 @@ def borrar_evidencia_foto(request, ev_id: int):
     ev = get_object_or_404(
         EvidenciaFoto,
         pk=ev_id,
-        tecnico_sesion__tecnico=request.user
+        tecnico_sesion__tecnico=request.user, cargada_por__isnull=True,
     )
     a = ev.tecnico_sesion
     permitido = (a.estado == 'en_proceso') or (
@@ -3035,8 +3076,58 @@ def _guardar_ubicacion_referencia(request, candidatas):
         messages.warning(request, f"Se omitieron {len(ids) - actualizadas} foto(s) que ya no eran elegibles.")
 
 
+def _cargar_foto_desde_revision(request, servicio):
+    archivo = request.FILES.get("foto")
+    nota = (request.POST.get("nota") or "").strip()
+    requisito_id = request.POST.get("requisito_id", "")
+    if not archivo or archivo.size > 15 * 1024 * 1024:
+        messages.error(request, "Selecciona una foto de hasta 15 MB.")
+        return
+    if not re.fullmatch(r"[0-9]{1,18}", requisito_id) or len(nota) > 3000:
+        messages.error(request, "Selecciona un requerimiento válido. La nota admite hasta 3.000 caracteres.")
+        return
+    try:
+        with Image.open(archivo, formats=["JPEG", "PNG", "WEBP"]) as imagen:
+            extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[imagen.format]
+            imagen.verify()
+        archivo.seek(0)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        messages.error(request, "Adjunta una foto JPG, PNG o WEBP válida.")
+        return
+
+    evidencia = None
+    try:
+        with transaction.atomic():
+            servicio = ServicioCotizado.objects.select_for_update().get(pk=servicio.pk)
+            if servicio.estado in ESTADOS_NOTA_CERRADA:
+                messages.error(request, "El servicio ya está cerrado para la carga de fotos.")
+                return
+            requisito = get_object_or_404(
+                RequisitoFoto.objects.select_related("tecnico_sesion__sesion"),
+                pk=requisito_id, activo=True, tecnico_sesion__sesion__servicio=servicio,
+            )
+            evidencia = EvidenciaFoto(
+                tecnico_sesion=requisito.tecnico_sesion, requisito=requisito,
+                cargada_por=request.user, nota=nota,
+            )
+            evidencia.imagen.save(f"revision.{extension}", archivo, save=False)
+            evidencia.save()
+    except Http404:
+        raise
+    except Exception:
+        if evidencia and evidencia.imagen and evidencia.imagen._committed:
+            try:
+                evidencia.imagen.delete(save=False)
+            except Exception:
+                logger.warning("No se pudo retirar una foto de revisión sin registro.")
+        logger.exception("No se pudo guardar la foto de revisión del servicio %s.", servicio.pk)
+        messages.error(request, "No se pudo guardar la foto. Intenta nuevamente.")
+        return
+    messages.success(request, "Foto agregada al requerimiento.")
+
+
 @login_required
-@rol_requerido("supervisor", "admin", "pm")
+@rol_requerido("supervisor", "admin", "pm", "om")
 def revisar_sesion_fotos(request, servicio_id):
     servicio = get_object_or_404(ServicioCotizado, pk=servicio_id)
 
@@ -3065,6 +3156,10 @@ def revisar_sesion_fotos(request, servicio_id):
     revisar_url = reverse(
         "operaciones:fotos_revisar_sesion", kwargs={"servicio_id": servicio.id}
     )
+
+    if request.method == "POST" and request.POST.get("accion") == "cargar_foto_requerimiento":
+        _cargar_foto_desde_revision(request, servicio)
+        return redirect(f"{revisar_url}?{urlencode({'next': next_url})}")
 
     puede_agregar_referencia = bool(
         request.user.is_superuser or request.user.es_admin_general
@@ -3098,7 +3193,9 @@ def revisar_sesion_fotos(request, servicio_id):
         .all()
     )
 
-    can_review = sesion.estado == "en_revision_supervisor"
+    can_review = sesion.estado == "en_revision_supervisor" and (
+        request.user.is_superuser or request.user.roles.filter(nombre__in=("supervisor", "admin", "pm")).exists()
+    )
     requerimientos_entregables = list(
         servicio.requerimientos_entregables.select_related("entrega")
     )
@@ -3250,7 +3347,7 @@ def revisar_sesion_fotos(request, servicio_id):
 
         evidencias_asignacion = list(
             _order_evidencias(
-                asignacion.evidencias.select_related("requisito")
+                asignacion.evidencias.select_related("requisito", "cargada_por")
             )
         )
 
@@ -3401,6 +3498,7 @@ def revisar_sesion_fotos(request, servicio_id):
         "operaciones/fotos_revisar_sesion.html",
         {
             "puede_agregar_referencia": puede_agregar_referencia,
+            "puede_cargar_foto": servicio.estado not in ESTADOS_NOTA_CERRADA,
             "fotos_sin_referencia": fotos_sin_referencia,
             "servicio": servicio,
             "entregables": servicio.entregables.select_related("adjuntado_por", "requerimiento"),

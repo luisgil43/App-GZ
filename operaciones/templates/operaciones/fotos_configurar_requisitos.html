@@ -36,6 +36,11 @@ Configurar Requerimientos — DU{{ servicio.du }}
   {% endif %}
 
   <section id="requerimientos-fotos" class="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="titulo-requerimientos-fotos">
+  {% if sin_asignaciones %}
+    <p class="mb-4 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
+      Los requerimientos que guardes aquí se aplicarán al asignar los técnicos.
+    </p>
+  {% endif %}
   <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
     <h2 id="titulo-requerimientos-fotos" class="text-lg font-semibold text-slate-900">Requerimientos de fotos</h2>
     <div class="flex flex-wrap gap-2 text-sm font-semibold">
@@ -323,7 +328,7 @@ Configurar Requerimientos — DU{{ servicio.du }}
 
                 <button type="button"
                         class="btn-del-row text-red-600 hover:underline"
-                        data-delete-url="{% url 'operaciones:fotos_quitar_requerimiento' servicio.id r.id %}"
+                        {% if r.pk %}data-delete-url="{% url 'operaciones:fotos_quitar_requerimiento' servicio.id r.id %}"{% endif %}
                         aria-label="Eliminar {{ r.titulo }}"
                         title="Eliminar fila">
 
