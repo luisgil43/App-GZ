@@ -10,7 +10,8 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import Group
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import validate_email
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
@@ -286,13 +287,28 @@ def crear_usuario_view(request, identidad=None):
     if identidad:
         usuario = get_object_or_404(User, identidad=identidad)
 
+    es_post = request.method == "POST"
+    contexto = {
+        "grupos": grupos,
+        "grupo_ids_post": request.POST.getlist("groups") if es_post else (
+            [str(pk) for pk in usuario.groups.values_list("pk", flat=True)] if usuario else []
+        ),
+        "usuario": usuario,
+        "roles": Rol.objects.all(),
+        "roles_seleccionados": request.POST.getlist("roles") if es_post else (
+            [str(pk) for pk in usuario.roles.values_list("pk", flat=True)] if usuario else []
+        ),
+        "usuarios": CustomUser.objects.filter(is_active=True).order_by("first_name", "last_name"),
+        "two_factor_enforce_date": getattr(settings, "TWO_FACTOR_ENFORCE_DATE", None),
+    }
+
     if request.method == 'POST':
-        username = request.POST['username']
-        email = request.POST['email']
+        username = request.POST.get("username", "").strip()
+        email = request.POST.get("email", "").strip()
         password1 = request.POST.get('password1')
         password2 = request.POST.get('password2')
-        first_name = request.POST['first_name']
-        last_name = request.POST['last_name']
+        first_name = request.POST.get("first_name", "").strip()
+        last_name = request.POST.get("last_name", "").strip()
         is_active = request.POST.get('is_active') == 'on'
         is_staff = 'is_staff' in request.POST
         is_superuser = 'is_superuser' in request.POST
@@ -318,16 +334,32 @@ def crear_usuario_view(request, identidad=None):
         encargado_subcontrato = get_user_or_none(request.POST.get('encargado_subcontrato'))
         encargado_facturacion = get_user_or_none(request.POST.get('encargado_facturacion'))
 
-        # Validaciones
-        if password1 or password2:
-            if password1 != password2:
-                messages.error(request, 'Las contraseñas no coinciden.')
-                return redirect(request.path)
+        errores = {}
+        otros_usuarios = User.objects.exclude(pk=usuario.pk) if usuario else User.objects.all()
+        if not username:
+            errores["username"] = "Ingresa un nombre de usuario."
+        elif len(username) > User._meta.get_field("username").max_length:
+            errores["username"] = "El nombre de usuario es demasiado largo."
+        elif otros_usuarios.filter(username=username).exists():
+            errores["username"] = "El nombre de usuario ya existe."
+        if email:
+            try:
+                validate_email(email)
+            except ValidationError:
+                errores["email"] = "Ingresa un correo electrónico válido."
+        if not usuario and not password1:
+            errores["password1"] = "Ingresa una contraseña."
+        elif password1 != password2:
+            errores["password2"] = "Las contraseñas no coinciden."
+        if identidad_post:
+            if not re.fullmatch(r"[A-Za-z0-9.-]{1,20}", identidad_post):
+                errores["identidad"] = "Usa hasta 20 letras, números, puntos o guiones."
+            elif otros_usuarios.filter(identidad=identidad_post).exists():
+                errores["identidad"] = "El número de identidad ya está registrado."
 
-        if identidad_post and not re.match(r'^[A-Za-z0-9\.\-]+$', identidad_post):
-            messages.error(
-                request, 'La identidad solo puede contener letras, números, puntos o guiones.')
-            return redirect(request.path)
+        if errores:
+            contexto["errores"] = errores
+            return render(request, "dashboard_admin/crear_usuario.html", contexto)
 
         if usuario:
             # Edición desde esta vista
@@ -362,16 +394,6 @@ def crear_usuario_view(request, identidad=None):
             usuario.save()
             messages.success(request, 'Usuario actualizado correctamente.')
         else:
-            # Creación
-            if User.objects.filter(username=username).exists():
-                messages.error(request, 'El nombre de usuario ya existe.')
-                return redirect('dashboard_admin:crear_usuario')
-
-            if User.objects.filter(identidad=identidad_post).exists():
-                messages.error(
-                    request, 'El número de identidad ya está registrado.')
-                return redirect('dashboard_admin:crear_usuario')
-
             usuario = User.objects.create_user(
                 username=username,
                 email=email,
@@ -400,28 +422,9 @@ def crear_usuario_view(request, identidad=None):
 
         return redirect('dashboard_admin:listar_usuarios')
 
-    # Si es GET
-    grupo_ids_post = request.POST.getlist('groups') if request.method == 'POST' else []
-    if not grupo_ids_post and usuario:
-        grupo_ids_post = [str(g.id) for g in usuario.groups.all()]
-
-    roles_disponibles = Rol.objects.all()
-    roles_seleccionados = usuario.roles.values_list('id', flat=True) if usuario else []
-    roles_seleccionados = [str(id) for id in roles_seleccionados]
-
-    usuarios_activos = CustomUser.objects.filter(
-        is_active=True).order_by('first_name', 'last_name')
-
-    contexto = {
-        'grupos': grupos,
-        'grupo_ids_post': grupo_ids_post,
-        'usuario': usuario,
-        'roles': roles_disponibles,
-        'roles_seleccionados': roles_seleccionados,
-        'usuarios': usuarios_activos,  # para los selects jerárquicos
-        'two_factor_enforce_date': getattr(settings, "TWO_FACTOR_ENFORCE_DATE", None),
-    }
     return render(request, 'dashboard_admin/crear_usuario.html', contexto)
+
+
 
 User = get_user_model()
 
@@ -502,7 +505,7 @@ def listar_usuarios(request):
     rol_filtrado = request.GET.get('rol', '').strip()
     activo = request.GET.get('activo', '').strip()  # '', '1', '0'
 
-    qs = User.objects.all().order_by('first_name', 'last_name', 'username')
+    qs = User.objects.order_by('-is_active', 'first_name', 'last_name', 'username')
 
     if identidad:
         qs = qs.filter(identidad__icontains=identidad)

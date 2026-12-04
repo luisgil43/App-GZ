@@ -126,8 +126,26 @@
           <th class="px-4 py-2">Acciones</th>
         </tr>
       </thead>
-      <tbody class="text-left divide-y divide-gray-100">
-        {% for usuario in pagina %}
+      {% regroup pagina by is_active as grupos_por_estado %}
+      {% for grupo_estado in grupos_por_estado %}
+        {% if not grupo_estado.grouper %}
+          <tbody>
+            <tr class="bg-gray-100">
+              <td colspan="11" class="px-4 py-2">
+                <button type="button" id="mostrar-inactivos"
+                        class="inline-flex items-center gap-2 rounded-md px-2 py-1 font-semibold text-gray-800 hover:bg-gray-200"
+                        aria-controls="usuarios-inactivos"
+                        aria-expanded="{% if filtros.activo == '0' %}true{% else %}false{% endif %}">
+                  <span aria-hidden="true">{% if filtros.activo == '0' %}▾{% else %}▸{% endif %}</span>
+                  Usuarios inactivos ({{ grupo_estado.list|length }})
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        {% endif %}
+      <tbody class="text-left divide-y divide-gray-100"
+             {% if not grupo_estado.grouper %}id="usuarios-inactivos" {% if filtros.activo != '0' %}hidden{% endif %}{% endif %}>
+        {% for usuario in grupo_estado.list %}
         <tr class="hover:bg-gray-50">
           <td class="px-4 py-2">{{ usuario.username }}</td>
           <td class="px-4 py-2">{{ usuario.first_name }}</td>
@@ -234,14 +252,17 @@
 {% endif %}
           </td>
         </tr>
-        {% empty %}
-        <tr>
-          <td colspan="11" class="p-4 text-center text-gray-500">
-            No hay usuarios registrados.
-          </td>
-        </tr>
         {% endfor %}
       </tbody>
+      {% empty %}
+        <tbody>
+          <tr>
+            <td colspan="11" class="p-4 text-center text-gray-500">
+              No hay usuarios que coincidan con los filtros.
+            </td>
+          </tr>
+        </tbody>
+      {% endfor %}
     </table>
   </div>
 
@@ -369,6 +390,14 @@
 </div>
 
 <script>
+  const botonInactivos = document.getElementById('mostrar-inactivos');
+  botonInactivos?.addEventListener('click', () => {
+    const inactivos = document.getElementById('usuarios-inactivos');
+    inactivos.hidden = !inactivos.hidden;
+    botonInactivos.setAttribute('aria-expanded', String(!inactivos.hidden));
+    botonInactivos.firstElementChild.textContent = inactivos.hidden ? '▸' : '▾';
+  });
+
   function openModal(userId, username) {
     document.getElementById('confirmModal').classList.remove('hidden');
     document.getElementById('modalMessage').textContent =

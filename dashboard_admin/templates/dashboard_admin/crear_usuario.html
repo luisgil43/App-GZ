@@ -4,44 +4,57 @@
 {% block title %}Crear Usuario - Admin{% endblock %}
 
 {% block dashboard_content %}
+<style>
+  #crear-usuario [aria-invalid="true"] { outline: 1px solid #dc2626; }
+</style>
 <div class="p-6 max-w-4xl mx-auto">
   <h1 class="text-3xl font-bold mb-6">👤 Crear nuevo usuario</h1>
 
-  <form method="POST" class="bg-white p-8 rounded-2xl shadow space-y-6">
+  <form id="crear-usuario" method="POST" class="bg-white p-8 rounded-2xl shadow space-y-6">
     {% csrf_token %}
+    {% if errores %}
+      <div role="alert" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+        Revisa los campos marcados y vuelve a ingresar la contraseña para guardar.
+      </div>
+    {% endif %}
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Nombre de usuario</label>
+        <label for="crear-username" class="block text-sm font-medium text-gray-700 mb-1">Nombre de usuario</label>
         <input type="text" name="username" required placeholder="Ej: juan123"
                class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2"
-               value="{{ request.POST.username }}">
+               value="{{ request.POST.username }}" id="crear-username" {% if errores.username %}aria-invalid="true" aria-describedby="error-username"{% endif %}>
+        {% if errores.username %}<p id="error-username" class="mt-1 text-sm font-semibold text-red-700">{{ errores.username }}</p>{% endif %}
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Correo electrónico</label>
+        <label for="crear-email" class="block text-sm font-medium text-gray-700 mb-1">Correo electrónico</label>
         <input type="email" name="email" placeholder="Ej: correo@dominio.com"
                class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2"
-               value="{{ request.POST.email }}">
+               value="{{ request.POST.email }}" id="crear-email" {% if errores.email %}aria-invalid="true" aria-describedby="error-email"{% endif %}>
+        {% if errores.email %}<p id="error-email" class="mt-1 text-sm font-semibold text-red-700">{{ errores.email }}</p>{% endif %}
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+        <label for="crear-password1" class="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
         <input type="password" name="password1" required
-               class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2">
+               class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2" id="crear-password1" {% if errores.password1 %}aria-invalid="true" aria-describedby="error-password1"{% endif %}>
+        {% if errores.password1 %}<p id="error-password1" class="mt-1 text-sm font-semibold text-red-700">{{ errores.password1 }}</p>{% endif %}
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Confirmar contraseña</label>
+        <label for="crear-password2" class="block text-sm font-medium text-gray-700 mb-1">Confirmar contraseña</label>
         <input type="password" name="password2" required
-               class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2">
+               class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2" id="crear-password2" {% if errores.password2 %}aria-invalid="true" aria-describedby="error-password2"{% endif %}>
+        {% if errores.password2 %}<p id="error-password2" class="mt-1 text-sm font-semibold text-red-700">{{ errores.password2 }}</p>{% endif %}
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Identidad</label>
+        <label for="crear-identidad" class="block text-sm font-medium text-gray-700 mb-1">Identidad</label>
         <input type="text" name="identidad" placeholder="Ej: 12345678-9"
                class="w-full rounded-lg border-gray-300 bg-gray-100 px-4 py-2"
-               value="{{ request.POST.identidad }}">
+               value="{{ request.POST.identidad }}" id="crear-identidad" {% if errores.identidad %}aria-invalid="true" aria-describedby="error-identidad"{% endif %}>
+        {% if errores.identidad %}<p id="error-identidad" class="mt-1 text-sm font-semibold text-red-700">{{ errores.identidad }}</p>{% endif %}
       </div>
 
       <div>
@@ -78,11 +91,7 @@
         <label class="inline-flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" name="email_notificaciones_activo"
                  class="rounded border-gray-300 text-blue-600"
-                 {% if request.POST.email_notificaciones_activo %}
-                   checked
-                 {% else %}
-                   checked  {# por defecto correo activo #}
-                 {% endif %}>
+                 {% if request.method == "GET" or request.POST.email_notificaciones_activo %}checked{% endif %}>
           <span>Correo de notificaciones activo</span>
         </label>
 
@@ -137,15 +146,15 @@
     <!-- Estado y permisos -->
     <div class="flex flex-wrap gap-4 pt-4">
       <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
-        <input type="checkbox" name="is_active" class="rounded border-gray-300 text-blue-600" checked>
+        <input type="checkbox" name="is_active" class="rounded border-gray-300 text-blue-600" {% if request.method == "GET" or request.POST.is_active %}checked{% endif %}>
         Activo
       </label>
       <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
-        <input type="checkbox" name="is_staff" class="rounded border-gray-300 text-blue-600">
+        <input type="checkbox" name="is_staff" class="rounded border-gray-300 text-blue-600" {% if request.POST.is_staff %}checked{% endif %}>
         Staff
       </label>
       <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
-        <input type="checkbox" name="is_superuser" class="rounded border-gray-300 text-blue-600">
+        <input type="checkbox" name="is_superuser" class="rounded border-gray-300 text-blue-600" {% if request.POST.is_superuser %}checked{% endif %}>
         Superusuario
       </label>
     </div>
