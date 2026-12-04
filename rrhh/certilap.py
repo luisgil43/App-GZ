@@ -3,6 +3,7 @@ from calendar import monthrange
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from PIL import Image, ImageChops
 
 import fitz
 from botocore.exceptions import BotoCoreError, ClientError
@@ -71,9 +72,23 @@ def declaracion_pdf(mes, anio, firma):
         y -= altura + 24
 
     base = y - 126
-    pdf.drawImage(ImageReader(BytesIO(firma)), ancho / 2 - 160, base + 8, width=176, height=100,
+    ancho_firma, alto_firma = 176, 100
+    x_firma = ancho / 2 - 160
+    x_sello = ancho / 2 + 25
+    imagen_firma = ImageReader(BytesIO(firma))
+    with Image.open(BytesIO(firma)) as imagen:
+        visible = Image.new("RGBA", imagen.size, "white")
+        visible.alpha_composite(imagen.convert("RGBA"))
+        contraste = ImageChops.difference(visible.convert("RGB"), Image.new("RGB", imagen.size, "white"))
+        limites = contraste.getbbox()
+        if limites:
+            escala = min(ancho_firma / imagen.width, alto_firma / imagen.height)
+            borde = x_firma + (ancho_firma - imagen.width * escala) / 2 + limites[2] * escala
+            x_firma += min(52, max(0, x_sello - 12 - borde))
+
+    pdf.drawImage(imagen_firma, x_firma, base + 8, width=ancho_firma, height=alto_firma,
                   preserveAspectRatio=True, mask="auto")
-    pdf.drawImage(str(SELLO), ancho / 2 + 25, base + 7, width=83, height=83,
+    pdf.drawImage(str(SELLO), x_sello, base + 7, width=83, height=83,
                   preserveAspectRatio=True, mask="auto")
     pdf.line(ancho / 2 - 115, base, ancho / 2 + 115, base)
     pdf.setFont("Helvetica", 10)

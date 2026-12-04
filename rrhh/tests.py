@@ -4,8 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from email import policy
-from email.parser import BytesParser
+from zipfile import ZipFile
 
 import fitz
 from cryptography.fernet import Fernet
@@ -73,28 +72,25 @@ class CertilapTests(TestCase):
             datos = {"mes": 2, "anio": 2028, "confirmar": "on"}
             with override_settings(RRHH_REGISTRO_HUELLA_HABILITADO=True, RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA=True):
                 incompleto = self.client.post(url, {**datos, "trabajadores": [trabajadores[2].pk]})
-            self.assertContains(incompleto, "falta una huella vigente", status_code=400)
+            self.assertContains(incompleto, "falta una huella vigente")
             completo = self.client.post(url, {**datos, "trabajadores": [t.pk for t in trabajadores[:2]]})
             self.assertEqual(completo.status_code, 200)
             self.assertIn("no-store", completo["Cache-Control"])
-            cabecera = f"Content-Type: {completo['Content-Type']}\r\n\r\n".encode()
-            mensaje = BytesParser(policy=policy.default).parsebytes(cabecera + b"".join(completo.streaming_content))
-            partes = list(mensaje.iter_parts())
-            self.assertEqual(len(partes), 3)
-            for parte in partes:
-                self.assertEqual(parte.get_content_type(), "application/pdf")
-                archivo = parte.get_filename()
-                with fitz.open(stream=parte.get_payload(decode=True), filetype="pdf") as documento:
-                    texto = "".join(pagina.get_text() for pagina in documento)
-                    if archivo.startswith("Declaracion"):
-                        self.assertIn("En Santiago, a 01 de Febrero de 2028", texto)
-                        self.assertEqual(texto.count("01 de Febrero de 2028"), 2)
-                        self.assertIn("29 de Febrero de 2028", texto)
-                        self.assertEqual(len(documento[0].get_image_info()), 2)
-                    else:
-                        self.assertEqual(documento.page_count, 2)
-                        self.assertNotIn("Trabajador 2", texto)
-                        self.assertEqual(texto.count("Huella registrada"), 2 if archivo.startswith("Comprobantes") else 0)
+            self.assertEqual(completo["Content-Type"], "application/zip")
+            with ZipFile(BytesIO(b"".join(completo.streaming_content))) as paquete:
+                self.assertEqual(len(paquete.namelist()), 3)
+                for archivo in paquete.namelist():
+                    with fitz.open(stream=paquete.read(archivo), filetype="pdf") as documento:
+                        texto = "".join(pagina.get_text() for pagina in documento)
+                        if archivo.startswith("Declaracion"):
+                            self.assertIn("En Santiago, a 01 de Febrero de 2028", texto)
+                            self.assertEqual(texto.count("01 de Febrero de 2028"), 2)
+                            self.assertIn("29 de Febrero de 2028", texto)
+                            self.assertEqual(len(documento[0].get_image_info()), 2)
+                        else:
+                            self.assertEqual(documento.page_count, 2)
+                            self.assertNotIn("Trabajador 2", texto)
+                            self.assertEqual(texto.count("Huella registrada"), 2 if archivo.startswith("Comprobantes") else 0)
 
     def test_trabajador_sin_rol_rrhh_no_puede_acceder(self):
         usuario = get_user_model().objects.create_user(username="trabajador_certilap")

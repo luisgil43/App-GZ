@@ -1,10 +1,11 @@
-from uuid import uuid4
+from tempfile import SpooledTemporaryFile
+from zipfile import ZIP_STORED, ZipFile
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import FileResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -42,20 +43,17 @@ class CertilapForm(forms.Form):
             self.fields[campo].widget.attrs["class"] = "block w-full rounded-xl border border-slate-300 bg-white px-3 py-2"
 
 
-def _respuesta_documentos(documentos):
-    separador = uuid4().hex
-
-    def partes():
-        for nombre, pdf in documentos.items():
-            yield (
-                f'--{separador}\r\nContent-Disposition: form-data; name="documentos"; filename="{nombre}"\r\n'
-                'Content-Type: application/pdf\r\n\r\n'
-            ).encode("ascii")
-            yield pdf
-            yield b"\r\n"
-        yield f"--{separador}--\r\n".encode("ascii")
-
-    respuesta = StreamingHttpResponse(partes(), content_type=f"multipart/form-data; boundary={separador}")
+def _respuesta_zip(documentos, periodo):
+    salida = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        with ZipFile(salida, "w", compression=ZIP_STORED) as paquete:
+            for nombre, pdf in documentos.items():
+                paquete.writestr(nombre, pdf)
+        salida.seek(0)
+    except Exception:
+        salida.close()
+        raise
+    respuesta = FileResponse(salida, as_attachment=True, filename=f"Certilap-{periodo}.zip")
     respuesta["Cache-Control"] = "private, no-store"
     return respuesta
 
@@ -69,18 +67,12 @@ def certilap(request):
         request.POST if request.method == "POST" else None,
         initial={"mes": hoy.month, "anio": hoy.year},
     )
-    if request.method == "POST":
-        if not form.is_valid():
-            errores = [
-                f"{form[campo].label}: {mensaje}" if campo != "__all__" else mensaje
-                for campo, mensajes in form.errors.items() for mensaje in mensajes
-            ]
-        else:
-            documentos, errores = generar_documentos(
-                form.cleaned_data["mes"], form.cleaned_data["anio"], list(form.cleaned_data["trabajadores"]),
-            )
-            if documentos:
-                return _respuesta_documentos(documentos)
-        return JsonResponse({"errores": errores}, status=400, headers={"Cache-Control": "private, no-store"})
+    errores = []
+    if request.method == "POST" and form.is_valid():
+        mes = form.cleaned_data["mes"]
+        anio = form.cleaned_data["anio"]
+        documentos, errores = generar_documentos(mes, anio, list(form.cleaned_data["trabajadores"]))
+        if documentos:
+            return _respuesta_zip(documentos, f"{anio}-{mes:02d}")
 
-    return render(request, "rrhh/certilap.html", {"form": form})
+    return render(request, "rrhh/certilap.html", {"form": form, "errores": errores})

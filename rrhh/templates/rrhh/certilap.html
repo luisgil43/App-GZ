@@ -5,15 +5,20 @@
 {% block dashboard_content %}
 <main class="space-y-5 px-3 py-4 sm:p-6">
   {% include "rrhh/_encabezado_admin.html" with titulo="Certilap" %}
-  <form id="form-certilap" method="post" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+  <form method="post" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
     {% csrf_token %}
     <p class="text-sm text-slate-600">
-      Guarda las liquidaciones sin firmar, los comprobantes con huella y la declaración jurada de SITES en PDF.
+      Descarga un ZIP con las liquidaciones sin firmar, los comprobantes con huella y la declaración jurada de SITES.
     </p>
-    <div id="errores-certilap" role="alert" hidden class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
-      <p class="font-semibold">No se pudieron generar los documentos</p>
-      <ul class="mt-1 list-disc pl-5"></ul>
-    </div>
+    {% if errores %}
+      <div role="alert" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        <p class="font-semibold">Faltan documentos para generar el paquete</p>
+        <ul class="mt-1 list-disc pl-5">
+          {% for error in errores %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+    {{ form.non_field_errors }}
 
     <div class="grid max-w-xl gap-3 sm:grid-cols-2">
       <div>
@@ -54,8 +59,6 @@
     <button type="submit" class="rounded-xl bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900">
       Generar documentos
     </button>
-    <p id="estado-certilap" role="status" class="text-sm text-slate-600"></p>
-    <ul id="descargas-certilap" class="space-y-2 text-sm text-sky-800"></ul>
   </form>
 </main>
 <script>
@@ -75,132 +78,6 @@
   });
   lista.addEventListener("change", actualizarSeleccion);
   actualizarSeleccion();
-
-  const form = document.getElementById("form-certilap");
-  const boton = form.querySelector("button[type=submit]");
-  const estado = document.getElementById("estado-certilap");
-  const errores = document.getElementById("errores-certilap");
-  const descargas = document.getElementById("descargas-certilap");
-  const enlacesTemporales = [];
-
-  function mostrarErrores(mensajes) {
-    const listaErrores = errores.querySelector("ul");
-    listaErrores.replaceChildren();
-    for (const mensaje of mensajes) {
-      const item = document.createElement("li");
-      item.textContent = mensaje;
-      listaErrores.append(item);
-    }
-    errores.hidden = false;
-  }
-
-  async function guardarEnCarpeta(raiz, base, archivos) {
-    let nombre = base;
-    for (let copia = 2; ; copia++) {
-      try {
-        await raiz.getDirectoryHandle(nombre);
-      } catch (error) {
-        if (error.name === "NotFoundError") break;
-        if (error.name !== "TypeMismatchError") throw error;
-      }
-      nombre = `${base} (${copia})`;
-    }
-    const carpeta = await raiz.getDirectoryHandle(nombre, {create: true});
-    for (const archivo of archivos) {
-      const destino = await carpeta.getFileHandle(archivo.name, {create: true});
-      const escritura = await destino.createWritable();
-      try {
-        await escritura.write(archivo);
-        await escritura.close();
-      } catch (error) {
-        await escritura.abort().catch(() => {});
-        throw error;
-      }
-    }
-    return nombre;
-  }
-
-  function ofrecerDescargas(archivos) {
-    for (const archivo of archivos) {
-      const item = document.createElement("li");
-      const enlace = document.createElement("a");
-      enlace.href = URL.createObjectURL(archivo);
-      enlacesTemporales.push(enlace.href);
-      enlace.download = archivo.name;
-      enlace.className = "font-semibold underline";
-      enlace.textContent = archivo.name;
-      item.append(enlace);
-      descargas.append(item);
-    }
-  }
-
-  form.addEventListener("submit", async evento => {
-    evento.preventDefault();
-    if (boton.disabled) return;
-    errores.hidden = true;
-    estado.textContent = "";
-    descargas.replaceChildren();
-    enlacesTemporales.splice(0).forEach(url => URL.revokeObjectURL(url));
-    if (!lista.querySelector("input:checked")) {
-      mostrarErrores(["Selecciona al menos un trabajador."]);
-      buscar.focus();
-      return;
-    }
-
-    boton.disabled = true;
-    try {
-      let carpeta = null;
-      if (typeof window.showDirectoryPicker === "function") {
-        try {
-          carpeta = await window.showDirectoryPicker({mode: "readwrite"});
-        } catch (error) {
-          if (error.name === "AbortError") {
-            estado.textContent = "Selección de carpeta cancelada.";
-            return;
-          }
-          if (!["SecurityError", "NotAllowedError"].includes(error.name)) throw error;
-        }
-      }
-
-      estado.textContent = "Generando los documentos…";
-      const datos = new FormData(form);
-      const respuesta = await fetch(form.action, {
-        method: "POST",
-        body: datos,
-        cache: "no-store",
-      });
-      const tipo = respuesta.headers.get("Content-Type") || "";
-      if (!respuesta.ok) {
-        if (!tipo.includes("application/json")) throw new Error();
-        mostrarErrores((await respuesta.json()).errores);
-        estado.textContent = "";
-        return;
-      }
-      if (!tipo.includes("multipart/form-data")) throw new Error();
-      const archivos = (await respuesta.formData()).getAll("documentos");
-      if (archivos.length !== 3 || archivos.some(archivo => !(archivo instanceof File))) throw new Error();
-
-      if (carpeta) {
-        const base = `Certilap-${datos.get("anio")}-${String(datos.get("mes")).padStart(2, "0")}`;
-        try {
-          const nombre = await guardarEnCarpeta(carpeta, base, archivos);
-          estado.textContent = `Se guardaron los 3 PDF en la carpeta ${nombre}.`;
-        } catch {
-          ofrecerDescargas(archivos);
-          estado.textContent = "No se pudieron guardar todos los PDF en la carpeta. Puedes descargarlos aquí.";
-        }
-      } else {
-        ofrecerDescargas(archivos);
-        for (const enlace of descargas.querySelectorAll("a")) enlace.click();
-        estado.textContent = "Los PDF están listos. Si el navegador bloquea alguna descarga, usa los enlaces.";
-      }
-    } catch {
-      mostrarErrores(["Intenta nuevamente. Si el problema continúa, vuelve a ingresar a la plataforma."]);
-      estado.textContent = "";
-    } finally {
-      boton.disabled = false;
-    }
-  });
 })();
 </script>
 {% endblock %}
