@@ -336,6 +336,20 @@
     color: white;
     font-size: 13px;
   }
+  .gz-camara .gz-acciones #gz-gran-angular {
+    min-height: 38px;
+    padding: 0 .65rem;
+    border: 1px solid rgba(255,255,255,.45);
+    border-radius: 8px;
+    background: transparent;
+    color: white;
+    white-space: nowrap;
+  }
+  .gz-camara .gz-acciones #gz-gran-angular[hidden] { display: none; }
+  .gz-camara .gz-acciones #gz-gran-angular[aria-pressed="true"] {
+    background: #5eead4;
+    color: #0f172a;
+  }
   .gz-camara .gz-control-zoom input {
     min-height: 44px;
     min-width: 0;
@@ -555,11 +569,13 @@
     </div>
     <div id="gz-sello" class="gz-sello"></div>
     <div class="gz-acciones">
-      <label class="gz-control-zoom">
-        <span>Zoom</span>
+      <div class="gz-control-zoom">
+        <button type="button" id="gz-gran-angular" aria-label="Gran angular 0.5×"
+                aria-pressed="false" hidden disabled>0.5×</button>
+        <label for="gz-zoom">Zoom</label>
         <input id="gz-zoom" type="range" min="1" max="3" step="0.1" value="1" disabled>
         <output id="gz-zoom-valor" for="gz-zoom">1×</output>
-      </label>
+      </div>
       <button type="button" id="gz-iniciar">Activar cámara</button>
       <button type="button" id="gz-tomar"
               aria-label="Tomar foto" title="Tomar foto" disabled>
@@ -643,6 +659,7 @@
   const encuadre = marcoVideo.parentElement;
   const acciones = visorPantalla.querySelector(".gz-acciones");
   const zoomControl = document.getElementById("gz-zoom");
+  const granAngular = document.getElementById("gz-gran-angular");
   const zoomValor = document.getElementById("gz-zoom-valor");
   const estado = document.getElementById("gz-estado");
   const sello = document.getElementById("gz-sello");
@@ -662,6 +679,10 @@
   const especial = {{ proyecto_especial|yesno:"true,false" }};
 
   let stream = null;
+  let camaraPrincipal = "";
+  let camaraGranAngular = "";
+  let zoomNativoPrincipal = null;
+  let angularActivo = false;
   let watch = null;
   let posicion = null;
   let ocupada = false;
@@ -684,7 +705,9 @@
 
   function aplicarZoom() {
     marcoVideo.style.setProperty("--gz-zoom", zoomControl.value);
-    const etiqueta = `${zoomControl.value.replace(".", ",")}×`;
+    const factor = Number(zoomControl.value) * (angularActivo ? 0.5 : 1);
+    const etiqueta = `${factor.toLocaleString("es", {maximumFractionDigits: 2})}×`;
+    granAngular.setAttribute("aria-pressed", String(angularActivo));
     zoomValor.value = etiqueta;
     zoomControl.setAttribute("aria-valuetext", etiqueta);
   }
@@ -702,7 +725,8 @@
 
   function actualizarDisparador() {
     zoomControl.disabled = ocupada || !stream || !video.videoWidth;
-    tomar.disabled = ocupada || !stream
+    granAngular.disabled = zoomControl.disabled;
+    tomar.disabled = ocupada || !stream || !video.videoWidth
       || (!especial && !selector.value)
       || (!!selector.value && fotos.length > 0);
   }
@@ -921,27 +945,93 @@
     }
   }
 
+  async function abrirCamara(deviceId) {
+    stream?.getTracks().forEach(track => track.stop());
+    stream = null;
+    video.srcObject = null;
+    const camara = await navigator.mediaDevices.getUserMedia({
+      video: {
+        ...(deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: "environment"}}),
+        width: {ideal: 1080},
+      },
+      audio: false,
+    });
+    stream = camara;
+    video.srcObject = camara;
+    try {
+      await video.play();
+    } catch (error) {
+      camara.getTracks().forEach(track => track.stop());
+      stream = null;
+      video.srcObject = null;
+      throw error;
+    }
+    ajustarEncuadre();
+  }
+
+  async function detectarGranAngular() {
+    const track = stream.getVideoTracks()[0];
+    const ajustes = track.getSettings();
+    camaraPrincipal = ajustes.deviceId || "";
+    const rango = track.getCapabilities?.().zoom;
+    zoomNativoPrincipal = rango?.min <= 0.5 && rango.max >= 0.5
+      && ajustes.zoom >= 1 ? ajustes.zoom : null;
+    const dispositivos = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    camaraGranAngular = dispositivos.find(dispositivo =>
+      dispositivo.kind === "videoinput" && dispositivo.deviceId !== camaraPrincipal
+      && /ultra[\s-]*(?:wide|gran[\s-]*angular|angular)|gran[\s-]*angular.*ultra/i.test(dispositivo.label)
+    )?.deviceId || "";
+    granAngular.hidden = !camaraGranAngular && zoomNativoPrincipal === null;
+  }
+
+  granAngular.onclick = async () => {
+    if (ocupada || !stream) return;
+    ocupada = true;
+    actualizar();
+    try {
+      if (camaraGranAngular) {
+        await abrirCamara(angularActivo ? camaraPrincipal : camaraGranAngular);
+      } else {
+        const track = stream.getVideoTracks()[0];
+        const zoom = angularActivo ? zoomNativoPrincipal : 0.5;
+        await track.applyConstraints({zoom: {exact: zoom}});
+        if (Math.abs((track.getSettings().zoom ?? Infinity) - zoom) > 0.01) {
+          throw new Error("El navegador no aplicó el cambio de zoom.");
+        }
+      }
+      angularActivo = !angularActivo;
+      zoomControl.value = "1";
+    } catch (_) {
+      try {
+        await abrirCamara(camaraPrincipal);
+      } catch (_) {
+        // El usuario puede volver a activar la cámara.
+      }
+      angularActivo = false;
+      zoomControl.value = "1";
+      granAngular.hidden = true;
+      estado.textContent = "No se pudo cambiar al gran angular. Si la cámara se cerró, vuelve a activarla.";
+    } finally {
+      aplicarZoom();
+      ocupada = false;
+      actualizar();
+    }
+  };
+
   async function activar() {
     if (ocupada) return;
+    ocupada = true;
+    actualizar();
     try {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("Abre la página con HTTPS y permite el acceso a la cámara.");
       }
-      if (stream) stream.getTracks().forEach(track => track.stop());
-      stream = null;
-      video.srcObject = null;
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: {ideal: "environment"},
-          width: {ideal: 1080},
-        },
-        audio: false
-      });
-      video.srcObject = stream;
-      await video.play();
+      granAngular.hidden = true;
+      angularActivo = false;
+      await abrirCamara();
+      await detectarGranAngular();
       zoomControl.value = "1";
       aplicarZoom();
-      ajustarEncuadre();
       estado.textContent = "Cámara lista. Obteniendo ubicación…";
       if (watch === null && navigator.geolocation) {
         watch = navigator.geolocation.watchPosition(
@@ -961,12 +1051,13 @@
     } catch (error) {
       estado.textContent = error.message;
     } finally {
+      ocupada = false;
       actualizar();
     }
   }
 
   tomar.onclick = async () => {
-    if (ocupada || (!especial && !selector.value)) return;
+    if (ocupada || !stream || (!especial && !selector.value)) return;
     if (!video.videoWidth || !video.videoHeight) {
       estado.textContent = "La cámara todavía se está preparando.";
       return;
