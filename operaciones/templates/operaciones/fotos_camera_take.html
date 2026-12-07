@@ -248,7 +248,13 @@
     place-items: center;
     overflow: hidden;
   }
-  .gz-camara .gz-marco-video { overflow: hidden; }
+  .gz-camara .gz-marco-video { position: relative; overflow: hidden; }
+  .gz-camara .gz-fotograma-transicion {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
   .gz-camara .gz-marco-video video {
     width: 100%;
     height: 100%;
@@ -683,6 +689,7 @@
   let camaraGranAngular = "";
   let zoomNativoPrincipal = null;
   let angularActivo = false;
+  let fotogramaTransicion = null;
   let watch = null;
   let posicion = null;
   let ocupada = false;
@@ -692,7 +699,7 @@
   let ultimaConsultaDireccion = 0;
 
   function ajustarEncuadre() {
-    if (video.videoWidth && video.videoHeight) {
+    if (!fotogramaTransicion && video.videoWidth && video.videoHeight) {
       const escala = Math.min(
         encuadre.clientWidth / video.videoWidth,
         encuadre.clientHeight / video.videoHeight,
@@ -945,6 +952,38 @@
     }
   }
 
+  function congelarVisor() {
+    if (!video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement("canvas");
+    canvas.className = "gz-fotograma-transicion";
+    canvas.setAttribute("aria-hidden", "true");
+    const zoom = Number(zoomControl.value);
+    const ancho = video.videoWidth / zoom;
+    const alto = video.videoHeight / zoom;
+    canvas.width = Math.round(ancho);
+    canvas.height = Math.round(alto);
+    canvas.getContext("2d").drawImage(
+      video, (video.videoWidth - ancho) / 2, (video.videoHeight - alto) / 2,
+      ancho, alto, 0, 0, canvas.width, canvas.height,
+    );
+    fotogramaTransicion = canvas;
+    marcoVideo.append(canvas);
+  }
+
+  function esperarFotograma() {
+    if (!video.requestVideoFrameCallback) return Promise.resolve();
+    return new Promise(resolve => {
+      const id = video.requestVideoFrameCallback(() => {
+        clearTimeout(limite);
+        resolve();
+      });
+      const limite = setTimeout(() => {
+        video.cancelVideoFrameCallback(id);
+        resolve();
+      }, 500);
+    });
+  }
+
   async function abrirCamara(deviceId) {
     stream?.getTracks().forEach(track => track.stop());
     stream = null;
@@ -989,6 +1028,7 @@
     ocupada = true;
     actualizar();
     try {
+      congelarVisor();
       if (camaraGranAngular) {
         await abrirCamara(angularActivo ? camaraPrincipal : camaraGranAngular);
       } else {
@@ -1012,7 +1052,11 @@
       granAngular.hidden = true;
       estado.textContent = "No se pudo cambiar al gran angular. Si la cámara se cerró, vuelve a activarla.";
     } finally {
+      await esperarFotograma();
+      fotogramaTransicion?.remove();
+      fotogramaTransicion = null;
       aplicarZoom();
+      ajustarEncuadre();
       ocupada = false;
       actualizar();
     }
