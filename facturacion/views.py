@@ -151,6 +151,7 @@ def listar_ordenes_compra(request):
     mp_map = {}
     if tech_ids and months:
         for mp in MonthlyPayment.objects.filter(
+            concepto="tecnica",
             technician_id__in=tech_ids, month__in=months
         ):
             mp_map[(mp.technician_id, mp.month)] = mp.status

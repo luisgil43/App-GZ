@@ -155,7 +155,7 @@ def _redirect_after_login(request, user):
     roles_usuario = user.roles.all() if hasattr(user, "roles") else []
 
     if not roles_usuario or (
-        len(roles_usuario) == 1 and roles_usuario[0].nombre == "usuario"
+        len(roles_usuario) == 1 and roles_usuario[0].nombre in {"usuario", "coordinador"}
     ):
         # Igual que antes: usar LOGIN_REDIRECT_URL
         from django.shortcuts import redirect as _redirect
@@ -593,7 +593,7 @@ def seleccionar_rol(request):
     }
 
     # ✅ Perfil usuario: SOLO si tiene rol 'usuario' (o superuser)
-    can_user = bool(getattr(u, "es_usuario", False))
+    can_user = u.es_usuario or u.tiene_rol("coordinador")
 
     # ✅ Perfil admin: si tiene cualquiera de los roles admin (o superuser)
     can_admin = bool(

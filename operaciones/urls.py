@@ -7,7 +7,7 @@ from . import views_catalogos_sitios
 from . import views_entregables, views_fotos
 from . import views_fotos as fotos
 from . import views_produccion as produc
-from . import views_resumen, views_tarifas
+from . import views_coordinacion, views_resumen, views_tarifas
 
 app_name = 'operaciones'  # <--- ESTA LÍNEA ES OBLIGATORIA PARA USAR NAMESPACES
 
@@ -319,6 +319,9 @@ urlpatterns = [
         views_fotos.finalize_upload,
         name="fotos_finalize",
     ),
+    path("produccion/coordinacion/", views_coordinacion.revision, name="produccion_coordinacion"),
+    path("produccion/mi-coordinacion/", views_coordinacion.mi_produccion, name="mi_coordinacion"),
+    path("tarifas/coordinacion/", views_coordinacion.tarifas, name="tarifas_coordinacion"),
     path("produccion/listar/", produc.produccion_admin, name="produccion_admin"),
     path(
         "produccion/exportar/",

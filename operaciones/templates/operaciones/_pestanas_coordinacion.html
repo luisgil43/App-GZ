@@ -1,0 +1,15 @@
+{% if modulo == "mi_produccion" or request.user.es_admin_general or request.user.es_pm %}
+  {% if modulo == "tarifas" %}
+    {% url 'operaciones:administrar_tarifas' as ruta_modulo %}
+  {% elif modulo == "mi_produccion" %}
+    {% url 'operaciones:produccion_tecnico' as ruta_modulo %}
+  {% else %}
+    {% url 'operaciones:produccion_admin' as ruta_modulo %}
+  {% endif %}
+  <nav aria-label="Tipo de registro" class="mb-4 inline-flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-sm font-semibold">
+    <a href="{{ ruta_modulo }}" {% if not vista_coordinacion %}aria-current="page"{% endif %}
+       class="rounded-lg px-4 py-2 {% if not vista_coordinacion %}bg-white text-sky-800 shadow-sm{% else %}text-slate-600 hover:bg-white{% endif %}">{% if modulo == "mi_produccion" %}Servicios realizados{% else %}Técnicos{% endif %}</a>
+    <a href="{{ ruta_modulo }}?vista=coordinacion" {% if vista_coordinacion %}aria-current="page"{% endif %}
+       class="rounded-lg px-4 py-2 {% if vista_coordinacion %}bg-white text-sky-800 shadow-sm{% else %}text-slate-600 hover:bg-white{% endif %}">Coordinación</a>
+  </nav>
+{% endif %}

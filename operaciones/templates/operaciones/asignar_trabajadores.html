@@ -233,6 +233,34 @@
 
       <div class="px-5 py-6 sm:px-6">
 
+        <section class="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h2 class="text-sm font-bold text-slate-900">Coordinación</h2>
+          {% if puede_elegir_coordinador and not coordinacion_revisada %}
+            <label class="mt-3 block text-sm font-medium" for="coordinador">Coordinador del servicio</label>
+            <select class="mt-1 w-full rounded-lg border-slate-300 bg-white sm:max-w-md" id="coordinador" name="coordinador">
+              <option value="">Sin coordinador</option>
+              {% for persona in coordinadores %}
+                <option value="{{ persona.pk }}" {% if persona.pk|stringformat:"s" == coordinador_seleccionado %}selected{% endif %}>{{ persona.get_full_name|default:persona.username }}</option>
+              {% endfor %}
+            </select>
+            {% if cotizacion.trabajadores_asignados.exists %}
+              <button type="submit" name="guardar_solo_coordinacion" value="1" formnovalidate
+                      class="mt-2 rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-semibold text-sky-900">
+                Guardar coordinación
+              </button>
+            {% endif %}
+          {% elif coordinador_actual %}
+            <p class="mt-2 text-sm">{{ coordinador_actual.get_full_name|default:coordinador_actual.username }}</p>
+          {% else %}
+            <p class="mt-2 text-sm text-slate-500">Sin coordinador</p>
+          {% endif %}
+          {% if tarifa_coordinacion %}
+            <p class="mt-2 text-sm text-slate-700">Tarifa por servicio <strong>$ {{ tarifa_coordinacion.valor }}</strong></p>
+          {% else %}
+            <p class="mt-2 text-sm text-amber-800">La coordinación quedará pendiente de tarifa para este proyecto y actividad.</p>
+          {% endif %}
+        </section>
+
         <!-- ================================================= -->
         <!-- TRABAJADORES                                      -->
         <!-- ================================================= -->

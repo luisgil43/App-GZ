@@ -133,6 +133,10 @@ class CustomUser(AbstractUser):
     def es_usuario(self): return self.tiene_rol('usuario') or self.is_superuser
 
     @property
+    def tiene_rol_coordinador(self):
+        return self.tiene_rol("coordinador")
+
+    @property
     def es_supervisor(self): return self.tiene_rol(
         'supervisor') or self.is_superuser
 

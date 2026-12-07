@@ -349,6 +349,16 @@ class ServicioCotizado(models.Model):
     # todas las cotizaciones y producciones existentes.
     # ============================================================
 
+    @property
+    def nombre_coordinador(self):
+        linea = getattr(self, "coordinacion", None)
+        if linea:
+            persona = linea.coordinador
+            nombre = persona.first_name.split()[:1]
+            apellido = persona.last_name.split()[:1]
+            return " ".join(nombre + apellido) or persona.username
+        return "Sin coordinador"
+
     proyecto = models.ForeignKey(
         "facturacion.Proyecto",
         on_delete=models.PROTECT,
@@ -848,6 +858,10 @@ class MonthlyPayment(models.Model):
         on_delete=models.CASCADE,
         related_name="monthly_payments",
     )
+    concepto = models.CharField(
+        max_length=16, choices=[("tecnica", "Técnica"), ("coordinacion", "Coordinación")],
+        default="tecnica",
+    )
     month = models.CharField(max_length=7, db_index=True)  # YYYY-MM
     amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
@@ -870,7 +884,12 @@ class MonthlyPayment(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        unique_together = [("technician", "month")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["technician", "month"], condition=models.Q(concepto="tecnica"),
+                name="pago_tecnico_mes_unico",
+            ),
+        ]
         ordering = ["-month", "technician_id"]
         indexes = [
             models.Index(fields=["month", "status"]),
@@ -1065,6 +1084,8 @@ class TarifaActividadTecnico(models.Model):
     # ESTADO DE LA TARIFA
     # ============================================================
 
+    utilizada = models.BooleanField(default=False, editable=False)
+
     activa = models.BooleanField(
         default=True,
         db_index=True,
@@ -1195,3 +1216,42 @@ class MontoTecnicoServicio(models.Model):
 
     def __str__(self):
         return f"DU{self.servicio.du} | " f"{self.tecnico} | " f"${self.monto}"
+
+
+class TarifaCoordinacion(models.Model):
+    actividad = models.ForeignKey(ActividadProyecto, on_delete=models.PROTECT)
+    vigente_desde = models.DateField()
+    valor = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        ordering = ["actividad_id", "-vigente_desde"]
+        constraints = [
+            models.UniqueConstraint(fields=["actividad", "vigente_desde"], name="coord_tarifa_fecha_unica"),
+            models.CheckConstraint(condition=models.Q(valor__gt=0), name="coord_tarifa_positiva"),
+        ]
+
+
+class ProduccionCoordinacion(models.Model):
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente de revisión"
+        APROBADA = "aprobada", "Aprobada"
+        RECHAZADA = "rechazada", "Rechazada"
+        ACEPTADA = "aceptada", "Aceptada para pago"
+
+    servicio = models.OneToOneField(ServicioCotizado, on_delete=models.PROTECT, related_name="coordinacion")
+    coordinador = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="produccion_coordinacion")
+    tarifa = models.ForeignKey(TarifaCoordinacion, on_delete=models.PROTECT, null=True, blank=True)
+    valor = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    mes = models.CharField(max_length=7, db_index=True)
+    asignada_en = models.DateTimeField(default=timezone.now)
+    estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.PENDIENTE)
+    descuento = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    motivo = models.TextField(blank=True)
+    revisada_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    revisada_en = models.DateTimeField(null=True, blank=True)
+    aceptada_en = models.DateTimeField(null=True, blank=True)
+    pago = models.ForeignKey(MonthlyPayment, on_delete=models.PROTECT, null=True, blank=True, related_name="lineas_coordinacion")
+
+    @property
+    def neto(self):
+        return self.valor - self.descuento if self.valor is not None else None

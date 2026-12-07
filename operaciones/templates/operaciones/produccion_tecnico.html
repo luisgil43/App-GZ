@@ -12,6 +12,7 @@
     <h1 class="text-2xl font-bold">👷‍♂️ Mi Producción</h1>
 
     <div class="flex items-center gap-3">
+      {% if not vista_coordinacion %}
       <div class="text-sm text-gray-600">
         Mes actual: <b>{{ current_month_label|default:"—" }}</b>
         · Total del mes (CLP):
@@ -21,6 +22,7 @@
         </b>
       </div>
 
+      {% endif %}
       <a href="{% url 'operaciones:user_monthly_payments' %}"
          class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">
         💳 <span>Mis pagos</span>
@@ -28,352 +30,168 @@
     </div>
   </div>
 
-  <!-- Filtros -->
-  <form id="filtros" class="mb-3 grid grid-cols-1 sm:grid-cols-3 gap-2" method="get" onsubmit="return false;">
-    <input type="text" name="id_claro" value="{{ id_claro }}" placeholder="ID CLARO / ID NEW / Texto proyecto"
-           class="border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
-    <input type="text" name="mes_produccion" value="{{ mes_produccion }}" placeholder="Mes producción (YYYY-MM o 'Mes Año')"
-           class="border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+  {% if request.user.tiene_rol_coordinador %}
+    {% include "operaciones/_pestanas_coordinacion.html" with modulo="mi_produccion" %}
+  {% endif %}
+  {% if vista_coordinacion %}
+    {% include "operaciones/_tabla_coordinacion.html" with produccion_unificada=True %}
+  </div>
+  {% else %}
+  {% include "operaciones/_calendario_tarifas.html" %}
+  <form id="filtros" class="mb-4 grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" method="get">
+    <label class="text-sm font-semibold text-slate-700">Buscar servicio
+      <input type="search" name="id_claro" value="{{ id_claro }}" placeholder="ID Claro, ID New o detalle"
+             class="mt-1 block h-10 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+    </label>
+    <div>
+      <label for="mesProduccionPersonal" class="mb-1 block text-sm font-semibold text-slate-700">Mes de producción</label>
+      <input id="mesProduccionPersonal" type="month" name="mes_produccion" min="1900-01"
+             value="{{ periodo_seleccionado }}" data-mes-compacto
+             class="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+    </div>
     <div class="flex items-center gap-2">
-      <a href="{% url 'operaciones:produccion_tecnico' %}"
-         class="px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm">Limpiar</a>
+      <button class="inline-flex h-10 items-center rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white">Filtrar</button>
+      <a data-limpiar href="{% url 'operaciones:produccion_tecnico' %}"
+         class="inline-flex h-10 items-center rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700">Limpiar</a>
     </div>
   </form>
-
-
-  <div class="flex justify-start mb-2">
-  <details class="relative">
-    <summary class="cursor-pointer text-sm text-gray-700 px-3 py-1 border rounded-full bg-gray-50 hover:bg-gray-100 select-none">
-      ⚙️ Columns
-    </summary>
-
-    <!-- 👇 IMPORTANTE: mismo id que usa el script -->
-    <div id="columnToggles" class="absolute left-0 mt-1 w-56 bg-white border rounded-xl shadow-lg p-3 z-10">
-      <p class="text-xs text-gray-500 mb-2">Show / hide columns</p>
-
-      <!-- ✅ Master checkbox -->
-      <label class="flex items-center gap-2 mb-2 pb-2 border-b">
-        <input type="checkbox" id="col-toggle-all" checked>
-        <span class="font-semibold text-xs">Show all columns</span>
-      </label>
-
-      <!-- ✅ Una línea por columna (index 1–7) -->
-      <div class="space-y-1 text-sm">
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="1" checked>
-          <span>DU</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="2" checked>
-          <span>ID CLARO</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="3" checked>
-          <span>ID NEW</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="4" checked>
-          <span>Región</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="5" checked>
-          <span>Mes producción</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="6" checked>
-          <span>Estado</span>
-        </label>
-
-        <label class="flex items-center gap-2">
-          <input type="checkbox" class="col-toggle" data-col="7" checked>
-          <span>Mi total</span>
-        </label>
+  <p id="estado-filtros-produccion" role="status" class="mb-2 text-sm text-slate-600"></p>
+  <section id="resultados-produccion" class="overflow-hidden rounded-xl border border-slate-200">
+    <div class="flex items-center justify-between gap-3 bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-800">
+      <span>Mes de producción</span>
+      <div class="flex items-center gap-2">
+        <span>Mi total</span>
+        <button type="button" id="toggleMiTotalProduccion" aria-pressed="false" aria-label="Mostrar importes de Mi total"
+                class="rounded-md border border-slate-300 bg-white px-2 py-0.5">🙈</button>
       </div>
     </div>
-  </details>
-</div>
 
-   <div class="overflow-x-auto">
-    <table class="table-auto w-full text-sm min-w-full sm:min-w-[1200px]" style="white-space: nowrap;">
-      <thead class="bg-gray-100">
-        <tr>
-          <th class="w-10"></th>
-          <th class="p-2 text-left">DU</th>
-          <th class="p-2 text-left">ID CLARO</th>
-          <th class="p-2 text-left">ID NEW</th>
-          <th class="p-2 text-left">Región</th>
-          <th class="p-2 text-left">Mes producción</th>
-          <th class="p-2 text-left">Estado</th>
-          <th class="p-2 text-right">
-            <div class="flex items-center justify-end gap-2">
-              <span>Mi total</span>
-              <button
-                type="button"
-                id="toggleMiTotalProduccion"
-                class="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-sm hover:bg-slate-100"
-                aria-label="Mostrar importes de Mi total"
-                aria-pressed="false"
-                title="Mostrar importes de Mi total"
-              >🙈</button>
-            </div>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for r in pagina %}
-        <tr class="border-t align-top">
-          <td class="p-2 text-center">
-            <button type="button"
-                    class="btn-toggle inline-flex w-7 h-7 items-center justify-center rounded hover:bg-gray-100"
-                    data-target="det-{{ forloop.counter }}" aria-expanded="false">
-              <svg class="chev w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path fill-rule="evenodd" d="M6.293 7.293a1 1 0 011.414 0L10 9.586l2.293-2.293a1 1 0 111.414 1.414L10 12.414 6.293 8.707a1 1 0 010-1.414z" clip-rule="evenodd"/>
-              </svg>
-            </button>
-          </td>
-          <td class="p-2">DU{{ r.du }}</td>
-          <td class="p-2">{{ r.id_claro }}</td>
-          <td class="p-2">{{ r.id_new }}</td>
-          <td class="p-2">{{ r.region }}</td>
-          <td class="p-2">{{ r.mes_produccion }}</td>
-
-          <!-- Estado real con mismo estilo de badges que el ejemplo admin -->
-         <td class="p-2 text-sm">
-  <div class="inline-block px-3 py-1 rounded-full text-xs font-medium
-    {% if r.estado == 'aprobado_supervisor' %}bg-emerald-100 text-emerald-800
-    {% elif r.estado == 'aprobado_pm' %}bg-green-100 text-green-800
-    {% elif r.estado == 'aprobado_finanzas' %}bg-teal-100 text-teal-800
-    {% elif r.estado == 'ajuste_bono' %}bg-blue-100 text-blue-800
-    {% elif r.estado == 'ajuste_adelanto' %}bg-purple-100 text-purple-800
-    {% elif r.estado == 'ajuste_descuento' %}bg-red-100 text-red-800
-    {% elif r.estado == 'en_proceso' %}bg-blue-100 text-blue-800
-    {% elif r.estado == 'en_revision_supervisor' %}bg-yellow-100 text-yellow-800
-    {% elif r.estado == 'rechazado_supervisor' or r.estado == 'rechazado_pm' %}bg-red-100 text-red-800
-    {% else %}bg-gray-100 text-gray-800{% endif %}">
-    {% if r.estado == 'aprobado_supervisor' %}✅ Aprobado por Supervisor
-    {% elif r.estado == 'aprobado_pm' %}✅ Aprobado por PM
-    {% elif r.estado == 'aprobado_finanzas' %}✅ Aprobado por Finanzas
-    {% elif r.estado == 'ajuste_bono' %}🎁 Bono
-    {% elif r.estado == 'ajuste_adelanto' %}⏩ Adelanto
-    {% elif r.estado == 'ajuste_descuento' %}➖ Descuento
-    {% elif r.estado == 'en_proceso' %}En proceso
-    {% elif r.estado == 'en_revision_supervisor' %}En revisión de Supervisor
-    {% elif r.estado == 'rechazado_supervisor' %}Rechazado por Supervisor
-    {% elif r.estado == 'rechazado_pm' %}Rechazado por PM
-    {% else %}{{ r.estado|default:"—" }}{% endif %}
-  </div>
-</td>
-
-          <td class="p-2 text-right">
-            <span data-mi-total-value class="hidden">$ {{ r.monto_tecnico|formato_clp }} CLP</span>
+    {% for grupo in pagina %}
+      <details class="border-t border-slate-200">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-sky-50">
+          <span class="font-semibold text-slate-900"><span aria-hidden="true">▾</span> {{ grupo.mes }}
+            <span class="ml-2 text-xs font-normal text-slate-500">{{ grupo.filas|length }} registro{{ grupo.filas|length|pluralize:"s" }}</span>
+          </span>
+          <span class="font-semibold text-slate-800">
+            <span data-mi-total-value class="hidden">$ {{ grupo.total|formato_clp }} CLP</span>
             <span data-mi-total-hidden class="text-slate-400">••••••</span>
-          </td>
-        </tr>
+          </span>
+        </summary>
+        <div class="overflow-x-auto border-t border-slate-100">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-600">
+              <tr>
+                <th class="p-3">DU</th><th class="p-3">ID Claro</th><th class="p-3">ID New</th>
+                <th class="p-3">Región</th><th class="p-3">Detalle de tarea</th>
+                <th class="p-3">Estado</th><th class="p-3 text-right">Importe</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              {% for fila in grupo.filas %}
+                <tr>
+                  <td class="p-3 whitespace-nowrap">DU{{ fila.du }}</td>
+                  <td class="p-3">{{ fila.id_claro|default:"—" }}</td>
+                  <td class="p-3 whitespace-nowrap">{{ fila.id_new|default:"—" }}</td>
+                  <td class="p-3">{{ fila.region|default:"—" }}</td>
+                  <td class="p-3 whitespace-pre-line">{{ fila.detalle_tarea|default:"—" }}</td>
+                  <td class="p-3">
+                    <span class="inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold
+                      {% if fila.codigo_estado == 'aprobado_supervisor' or fila.codigo_estado == 'aprobado_pm' or fila.codigo_estado == 'aprobado_finanzas' %}bg-emerald-100 text-emerald-800
+                      {% elif fila.codigo_estado == 'ajuste_descuento' %}bg-red-100 text-red-800
+                      {% elif fila.codigo_estado == 'ajuste_bono' or fila.codigo_estado == 'ajuste_adelanto' %}bg-blue-100 text-blue-800
+                      {% else %}bg-slate-100 text-slate-700{% endif %}">{{ fila.estado }}</span>
+                  </td>
+                  <td class="p-3 text-right whitespace-nowrap">
+                    <span data-mi-total-value class="hidden">$ {{ fila.monto_tecnico|formato_clp }} CLP</span>
+                    <span data-mi-total-hidden class="text-slate-400">••••••</span>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {% empty %}
+      <p class="p-5 text-center text-sm text-slate-500">No hay producción para los filtros seleccionados.</p>
+    {% endfor %}
 
-       <!-- Detalle simple -->
-<tr id="det-{{ forloop.counter }}" class="hidden detail-row">
-  <td class="p-0"></td>
-  <td colspan="7" class="bg-gray-50 p-3">
-    <div class="text-xs text-gray-700">
-      <b>Detalle:</b>
-      <div class="mt-1 whitespace-pre-line">{{ r.detalle_tarea|default:"—" }}</div>
-    </div>
-  </td>
-</tr>
-        {% empty %}
-        <tr><td colspan="8" class="p-4 text-center text-gray-500">No tienes producción aprobada.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <!-- Paginación -->
-  <div class="mt-4 flex items-center justify-between text-sm">
-    <form method="get" class="flex items-center gap-2">
-      <label for="cantidad" class="text-sm">Mostrar:</label>
-      <select name="cantidad" id="cantidad" class="border rounded px-2 py-1">
-        <option value="5"   {% if cantidad == '5' %}selected{% endif %}>5</option>
-    <option value="10"  {% if cantidad == '10' %}selected{% endif %}>10</option>
-    <option value="20"  {% if cantidad == '20' %}selected{% endif %}>20</option>
-    <option value="50" {% if cantidad == '50' %}selected{% endif %}>50</option>
-    <option value="100" {% if cantidad == '100' %}selected{% endif %}>100</option>
-      </select>
-      <input type="hidden" name="id_claro" value="{{ id_claro }}">
-      <input type="hidden" name="mes_produccion" value="{{ mes_produccion }}">
-    </form>
-
-   <div class="mt-2 flex justify-center text-sm">
-    <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+    <nav aria-label="Paginación de meses" class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm">
+      <label>Mostrar meses
+        <select id="cantidad" class="rounded-md border border-slate-300 px-2 py-1">
+          <option value="5" {% if cantidad == "5" %}selected{% endif %}>5</option>
+          <option value="10" {% if cantidad == "10" %}selected{% endif %}>10</option>
+          <option value="20" {% if cantidad == "20" %}selected{% endif %}>20</option>
+          <option value="50" {% if cantidad == "50" %}selected{% endif %}>50</option>
+          <option value="100" {% if cantidad == "100" %}selected{% endif %}>100</option>
+        </select>
+      </label>
+      <div class="flex items-center gap-3">
+        {% if pagina.has_previous %}<a data-pagina href="?{{ filtros_qs }}&page={{ pagina.previous_page_number }}">‹ Anterior</a>{% endif %}
+        <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+        {% if pagina.has_next %}<a data-pagina href="?{{ filtros_qs }}&page={{ pagina.next_page_number }}">Siguiente ›</a>{% endif %}
+      </div>
+    </nav>
+  </section>
 </div>
 
-    <div></div>
-  </div>
-</div>
-
-<!-- Interacciones -->
 <script>
-  // Toggle detalle
-  document.addEventListener('click', function(e){
-    const btn = e.target.closest('.btn-toggle');
-    if(!btn) return;
-    const id = btn.getAttribute('data-target');
-    const row = document.getElementById(id);
-    const chev = btn.querySelector('.chev');
-    const open = !row.classList.contains('hidden');
-    row.classList.toggle('hidden');
-    if (chev) chev.style.transform = open ? 'rotate(0deg)' : 'rotate(90deg)';
-    btn.setAttribute('aria-expanded', (!open).toString());
-  });
-
-  // Filtros automáticos (debounce)
-  (function(){
-    const form = document.getElementById('filtros'); if(!form) return;
-    let t = null;
-    form.querySelectorAll('input[type="text"]').forEach(el=>{
-      el.addEventListener('input', ()=>{
-        clearTimeout(t);
-        t = setTimeout(()=> form.submit(), 450);
-      });
-    });
-  })();
-
-  // Auto-submit al cambiar "Mostrar"
-  document.getElementById('cantidad')?.addEventListener('change', function(){
-    this.form.submit();
-  });
-</script>
-
-<script>
-(function () {
-  // Panel de columnas
-  const panel = document.getElementById('columnToggles');
-  if (!panel) return;
-
-  // Tabla asociada: usa la que tenga data-columns-table
-  const table =
-    document.querySelector('[data-columns-table]') ||
-    document.querySelector('table');
-  if (!table) return;
-
-  // Clave para recordar las columnas por vista/tabla
-  const tableId = table.dataset.columnsTable || location.pathname;
-  const STORAGE_KEY = 'cols:' + tableId;
-
-  function loadState() {
+(() => {
+  const form = document.getElementById("filtros");
+  const estado = document.getElementById("estado-filtros-produccion");
+  const mes = form.elements.mes_produccion;
+  const ruta = "{% url 'operaciones:produccion_tecnico' %}";
+  let controlador;
+  let espera;
+  function cancelar() {
+    clearTimeout(espera);
+    controlador?.abort();
+  }
+  function urlFiltros() {
+    const params = new URLSearchParams(new FormData(form));
+    params.set("cantidad", document.getElementById("cantidad").value);
+    return ruta + "?" + params;
+  }
+  async function actualizar(url) {
+    cancelar();
+    const solicitud = new AbortController();
+    controlador = solicitud;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return {};
-      const obj = JSON.parse(raw);
-      return obj && typeof obj === 'object' ? obj : {};
-    } catch (e) {
-      return {};
+      const respuesta = await fetch(url, {signal: solicitud.signal});
+      const pagina = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+      const resultados = pagina.getElementById("resultados-produccion");
+      if (!respuesta.ok || !resultados) throw new Error();
+      if (solicitud.signal.aborted) return;
+      document.getElementById("resultados-produccion").replaceWith(resultados);
+      history.replaceState(null, "", url);
+      estado.textContent = "";
+      document.dispatchEvent(new Event("produccion-personal-actualizada"));
+    } catch (_) {
+      if (!solicitud.signal.aborted) estado.textContent = "No se pudo actualizar la producción. Pulsa Filtrar para reintentar.";
     }
   }
-
-  function saveState(state) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
-  }
-
-  function applyVisibility() {
-    const state = loadState(); // {0: true, 1: false, ...}
-
-    // Encabezados
-    const theadCells = table.querySelectorAll('thead tr th');
-    theadCells.forEach((th, idx) => {
-      const visible = state[idx] !== false; // por defecto visible
-      th.style.display = visible ? '' : 'none';
-    });
-
-    // Celdas
-       // Celdas
-    table.querySelectorAll('tbody tr').forEach((tr) => {
-      const isDetail = tr.classList.contains('detail-row');
-      const tds = tr.querySelectorAll('td');
-
-      tds.forEach((td, idx) => {
-        // No aplicamos el hide por columna en las filas de detalle
-        if (isDetail) {
-          td.style.display = '';
-          return;
-        }
-
-        const visible = state[idx] !== false; // por defecto visible
-        td.style.display = visible ? '' : 'none';
-      });
-    });
-    // Sincronizar checkboxes + master
-    const checks = panel.querySelectorAll('.col-toggle');
-    const master = panel.querySelector('#col-toggle-all');
-    let allOn = true;
-
-    checks.forEach((cb) => {
-      const idx = parseInt(cb.dataset.col || '0', 10);
-      const visible = state[idx] !== false;
-      cb.checked = visible;
-      if (!visible) allOn = false;
-    });
-
-    if (master) {
-      master.checked = allOn;
+  form.addEventListener("submit", evento => {
+    evento.preventDefault();
+    actualizar(urlFiltros());
+  });
+  form.elements.id_claro.addEventListener("input", () => {
+    cancelar();
+    espera = setTimeout(() => actualizar(urlFiltros()), 450);
+  });
+  mes.addEventListener("change", () => actualizar(urlFiltros()));
+  document.addEventListener("change", evento => {
+    if (evento.target.id === "cantidad") actualizar(urlFiltros());
+  });
+  document.addEventListener("click", evento => {
+    const enlace = evento.target.closest("[data-pagina], [data-limpiar]");
+    if (!enlace || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+    evento.preventDefault();
+    if (enlace.hasAttribute("data-limpiar")) {
+      form.elements.id_claro.value = "";
+      mes.value = "";
+      actualizarTextoMesTarifas(mes);
     }
-  }
-
-  function bindToggles() {
-    const checks = panel.querySelectorAll('.col-toggle');
-    const master = panel.querySelector('#col-toggle-all');
-
-    // Individuales
-    checks.forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const idx = parseInt(cb.dataset.col || '0', 10);
-        const state = loadState();
-        state[idx] = cb.checked;
-        saveState(state);
-        applyVisibility();
-      });
-    });
-
-    // Master "Show all columns"
-    if (master) {
-      master.addEventListener('change', () => {
-        const val = master.checked;
-        const state = loadState();
-
-        checks.forEach((cb) => {
-          const idx = parseInt(cb.dataset.col || '0', 10);
-          cb.checked = val;
-          state[idx] = val;
-        });
-
-        saveState(state);
-        applyVisibility();
-      });
-    }
-  }
-
-  // Cerrar el <details> al hacer clic fuera
-  function bindOutsideClickToClose() {
-    const details = panel.closest('details');
-    if (!details) return;
-
-    document.addEventListener('click', (e) => {
-      if (!details.open) return;
-      if (details.contains(e.target)) return;
-      details.open = false;
-    });
-  }
-
-  // Inicializar
-  bindToggles();
-  applyVisibility();
-  bindOutsideClickToClose();
+    actualizar(enlace.href);
+  });
 })();
 </script>
 
@@ -461,6 +279,8 @@
     applyVisibility();
   });
 
+  document.addEventListener("produccion-personal-actualizada", applyVisibility);
+
   if (document.readyState === "loading") {
     document.addEventListener(
       "DOMContentLoaded",
@@ -474,4 +294,5 @@
 </script>
 <!-- /GZ_MI_PRODUCCION_TOTAL_OJO_V1 -->
 
+{% endif %}
 {% endblock %}

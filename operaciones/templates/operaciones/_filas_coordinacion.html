@@ -1,0 +1,61 @@
+{% load custom_filters %}
+    <div class="overflow-x-auto">
+      <table class="w-full whitespace-nowrap text-left text-sm">
+        <thead class="bg-slate-100 text-slate-700">
+          <tr>
+            {% if revision %}<th class="p-3"><input type="checkbox" id="coord-todas" aria-label="Seleccionar todas las filas disponibles"></th>{% endif %}
+            <th class="p-3">DU</th><th class="p-3">ID Claro</th><th class="p-3">Proyecto y actividad</th>
+            {% if revision %}<th class="p-3">Coordinador</th>{% endif %}
+            <th class="p-3">Mes</th><th class="p-3">Tarifa</th><th class="p-3">Descuento</th>
+            <th class="p-3">Neto</th><th class="p-3">Estado</th><th class="p-3">Motivo</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for linea in lineas %}
+          <tr class="hover:bg-slate-50">
+            {% if revision %}
+              <td class="p-3">
+                {% if linea.tarifa_id and linea.servicio.estado in estados_aprobados and linea.estado == 'pendiente' %}
+                  <input type="checkbox" name="lineas" value="{{ linea.pk }}" aria-label="Seleccionar DU {{ linea.servicio.du }}">
+                {% endif %}
+              </td>
+            {% endif %}
+            <td class="p-3 font-semibold">
+              {% if revision and linea.estado == 'pendiente' %}
+                <a class="text-sky-800 hover:underline" href="{% url 'operaciones:asignar_cotizacion' linea.servicio_id %}">{{ linea.servicio.du }}</a>
+              {% else %}{{ linea.servicio.du }}{% endif %}
+            </td>
+            <td class="p-3">{{ linea.servicio.id_claro|default:"—" }}</td>
+            <td class="p-3">
+              {% if linea.tarifa_id %}
+                {{ linea.tarifa.actividad.proyecto.nombre }}
+                <span class="block text-xs text-slate-500">{{ linea.tarifa.actividad.nombre }}</span>
+              {% else %}
+                {{ linea.servicio.proyecto.nombre|default:"—" }}
+                <span class="block text-xs text-slate-500">{{ linea.servicio.actividad.nombre }}</span>
+              {% endif %}
+            </td>
+            {% if revision %}<td class="p-3">{{ linea.coordinador.get_full_name|default:linea.coordinador.username }}</td>{% endif %}
+            <td class="p-3">{{ linea.mes }}</td>
+            <td class="p-3">{% if linea.tarifa_id %}${{ linea.valor|floatformat:0|formato_clp }}{% else %}Sin tarifa{% endif %}</td>
+            <td class="p-3">${{ linea.descuento|floatformat:0|formato_clp }}</td>
+            <td class="p-3 font-semibold">{% if linea.tarifa_id %}${{ linea.neto|floatformat:0|formato_clp }}{% else %}—{% endif %}</td>
+            <td class="p-3">
+              <span class="rounded-full px-2 py-1 text-xs font-semibold
+                {% if linea.estado == 'rechazada' %}bg-red-50 text-red-800
+                {% elif linea.estado == 'aceptada' or linea.estado == 'aprobada' %}bg-emerald-50 text-emerald-800
+                {% else %}bg-amber-50 text-amber-800{% endif %}">
+                {% if linea.pago.status == 'paid' %}Pagada
+                {% elif not linea.tarifa_id %}Pendiente de tarifa
+                {% elif linea.estado == 'pendiente' and linea.servicio.estado not in estados_aprobados %}Esperando aprobación técnica
+                {% else %}{{ linea.get_estado_display }}{% endif %}
+              </span>
+            </td>
+            <td class="max-w-xs whitespace-normal break-words p-3">{{ linea.motivo|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="{% if revision %}11{% else %}9{% endif %}" class="p-8 text-center text-slate-500">No hay servicios de coordinación para mostrar.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>

@@ -39,7 +39,7 @@ from reportlab.platypus import (Image, Paragraph, SimpleDocTemplate, Spacer,
                                 Table, TableStyle)
 
 from operaciones.services.tarifas import (TarifaNoConfigurada,
-                                          obtener_monto_tecnico)
+                                          normalizar_mes_produccion, obtener_monto_tecnico)
 from usuarios.decoradores import rol_requerido
 
 from .models import MonthlyPayment  # <-- CAMBIA esto por tu modelo real
@@ -80,6 +80,11 @@ def produccion_admin(request):
     - Filtros: du, id_claro, id_new, mes_produccion, estado,
                f_tecnico y f_region.
     """
+
+    if request.GET.get("vista") == "coordinacion":
+        from .views_coordinacion import revision
+
+        return revision(request)
 
     def _month_token(dt) -> str:
         d = dt.date() if hasattr(dt, "date") else dt
@@ -1469,6 +1474,18 @@ def _importes_produccion(servicios, tech_id=None):
             yield servicio, tecnico.pk, parte
 
 
+def _detalle_pago_coordinacion(pago):
+    return [
+        {
+            "du": _format_du(linea.servicio.du),
+            "project_id": linea.servicio.proyecto.nombre if linea.servicio.proyecto else "",
+            "subtotal": linea.neto,
+            "observacion": linea.motivo,
+        }
+        for linea in pago.lineas_coordinacion.all()
+    ]
+
+
 def _sync_monthly_totals(month: str, create_missing: bool = True, *, importes=None) -> dict:
     totals: dict[int, Decimal] = {}
     if importes is None:
@@ -1484,7 +1501,7 @@ def _sync_monthly_totals(month: str, create_missing: bool = True, *, importes=No
 
         existing = {
             (mp.technician_id, mp.month): mp
-            for mp in MonthlyPayment.objects.select_for_update().filter(month=month)
+            for mp in MonthlyPayment.objects.select_for_update().filter(month=month, concepto="tecnica")
         }
 
         for tech_id, amount in totals.items():
@@ -1602,9 +1619,13 @@ def admin_monthly_payments(request):
     f_paid_month = (request.GET.get("f_paid_month") or "").strip()
     cantidad = (request.GET.get("cantidad") or "10").strip().lower()
 
+    pagos_visibles = MonthlyPayment.objects.all()
+    if not (_puede_gestionar_pago_coordinacion(request.user) or request.user.es_pm):
+        pagos_visibles = pagos_visibles.filter(concepto="tecnica")
+
     # ---------- TOP: lógica de pendientes ----------
     meses_pendientes = set(
-        MonthlyPayment.objects.filter(month__lte=current_month)
+        pagos_visibles.filter(month__lte=current_month)
         .exclude(status="paid").order_by().values_list("month", flat=True).distinct()
     )
     servicios_mes = cache(_servicios_produccion_mes)
@@ -1619,9 +1640,10 @@ def admin_monthly_payments(request):
 
     # Base: todos los no pagados con monto > 0
     top_qs = (
-        MonthlyPayment.objects.filter(amount__gt=0)
+        pagos_visibles.filter(amount__gt=0)
         .exclude(status="paid")
         .select_related("technician")
+        .prefetch_related("lineas_coordinacion__servicio__proyecto")
     )
 
     # Mostrar SIEMPRE todos los meses pendientes hasta el mes actual (incluido)
@@ -1657,20 +1679,23 @@ def admin_monthly_payments(request):
             })
         return detalles
 
+    def detalle_pago(pago):
+        if pago.concepto == "coordinacion":
+            return _detalle_pago_coordinacion(pago)
+        return _details_for(pago.technician_id, pago.month)
+
     top = list(top_qs)
 
     for r in top:
         r.display_name = r.technician.get_full_name() or r.technician.username
         r.week = r.month
-        r.details = _details_for(
-            r.technician_id,
-            r.month,
-        )
+        r.details = detalle_pago(r)
 
     # ---------- HISTORIAL (pagados) con filtros opcionales ----------
     bottom_qs = (
-        MonthlyPayment.objects.filter(status="paid")
+        pagos_visibles.filter(status="paid")
         .select_related("technician")
+        .prefetch_related("lineas_coordinacion__servicio__proyecto")
         .order_by(
             "-paid_month",
             "-month",
@@ -1715,10 +1740,7 @@ def admin_monthly_payments(request):
         tmp = []
 
         for mp in bottom_qs:
-            dets = _details_for(
-                mp.technician_id,
-                mp.month,
-            )
+            dets = detalle_pago(mp)
 
             if _match_du(dets, f_du):
                 mp.details = dets
@@ -1762,10 +1784,7 @@ def admin_monthly_payments(request):
         r.week = r.month
 
         if not hasattr(r, "details"):
-            r.details = _details_for(
-                r.technician_id,
-                r.month,
-            )
+            r.details = detalle_pago(r)
 
     # El input “Mes de Pago” aparece vacío si no hay filtros aplicados
     f_month_input = f_month_raw if (applied and f_month_raw) else ""
@@ -1808,6 +1827,10 @@ def admin_monthly_payments(request):
     )
 
 
+def _puede_gestionar_pago_coordinacion(usuario):
+    return usuario.es_admin_general or usuario.es_facturacion
+
+
 log = logging.getLogger('presign_receipt_monthly')
 
 
@@ -1819,6 +1842,8 @@ def presign_receipt_monthly(request, pk: int):
               pay_id, getattr(request.user, 'username', None),
               request.headers.get('X-Requested-With'))
     obj = get_object_or_404(MonthlyPayment, pk=pay_id)
+    if obj.concepto == "coordinacion" and not _puede_gestionar_pago_coordinacion(request.user):
+        return JsonResponse({"ok": False, "error": "Sin permiso para gestionar el pago."}, status=403)
     filename = request.POST.get(
         "filename") or f"receipt-{uuid.uuid4().hex}.pdf"
     base, ext = os.path.splitext(filename)
@@ -1851,13 +1876,19 @@ log = logging.getLogger('confirm_receipt_monthly')
 
 @require_POST
 @login_required
+@transaction.atomic
 def confirm_receipt_monthly(request, pay_id: int = None, pk: int = None):
     # Acepta ambos nombres desde la URL
     pay_id = pay_id or pk
     log.debug('HIT confirm_receipt_monthly id=%s user=%s',
               pay_id, getattr(request.user, 'username', None))
     try:
-        obj = get_object_or_404(MonthlyPayment, pk=pay_id)
+        obj = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pay_id)
+        if obj.concepto == "coordinacion":
+            if not _puede_gestionar_pago_coordinacion(request.user):
+                return JsonResponse({"ok": False, "error": "Sin permiso para gestionar el pago."}, status=403)
+            if obj.status != "pending_payment":
+                return JsonResponse({"ok": False, "error": "El pago ya fue procesado."}, status=409)
 
         key = (request.POST.get("key") or "").strip()
         log.debug('confirm key=%s', key)
@@ -1883,7 +1914,9 @@ def confirm_receipt_monthly(request, pay_id: int = None, pk: int = None):
 @login_required
 @transaction.atomic
 def admin_unpay_monthly(request, pk: int):
-    mp = get_object_or_404(MonthlyPayment, pk=pk)
+    mp = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pk)
+    if mp.concepto == "coordinacion" and not _puede_gestionar_pago_coordinacion(request.user):
+        return JsonResponse({"ok": False, "error": "Sin permiso para gestionar el pago."}, status=403)
 
     # 🚩 Señales de que esperan JSON
     xrw = (request.headers.get('X-Requested-With') or
@@ -1933,6 +1966,11 @@ def user_monthly_payments(request):
     - Muestra el desglose por DU y el total mensual.
     - Conserva las reglas existentes de aprobación y rechazo.
     """
+
+    if request.user.tiene_rol_coordinador:
+        from .views_coordinacion import preparar_pagos_coordinacion
+
+        preparar_pagos_coordinacion(request.user)
 
     today = timezone.localdate()
     current_month = _yyyy_mm(today)
@@ -1990,13 +2028,17 @@ def user_monthly_payments(request):
     # 3. CARGAR PAGOS DEL TÉCNICO
     # ============================================================
 
-    mine = MonthlyPayment.objects.filter(technician=request.user).order_by("-month")
+    mine = MonthlyPayment.objects.filter(technician=request.user).prefetch_related(
+        "lineas_coordinacion__servicio__proyecto",
+    ).order_by("-month", "concepto")
+    if not request.user.tiene_rol_coordinador:
+        mine = mine.filter(concepto="tecnica")
 
     # ============================================================
     # 4. CONSTRUIR DESGLOSE POR MES
     # ============================================================
 
-    by_month = {mp.month for mp in mine}
+    by_month = {mp.month for mp in mine if mp.concepto == "tecnica"}
 
     details: dict[str, list] = {}
     totals: dict[str, Decimal] = {}
@@ -2077,10 +2119,7 @@ def user_monthly_payments(request):
 
     for mp in mine:
 
-        mp.details = details.get(
-            mp.month,
-            [],
-        )
+        mp.details = _detalle_pago_coordinacion(mp) if mp.concepto == "coordinacion" else details.get(mp.month, [])
 
         # El registro mensual es la fuente del importe
         # aprobado o pendiente de aprobación.
@@ -2188,7 +2227,9 @@ def user_approve_monthly(request, pk: int):
     - Mes en curso: permitido desde el día 26 inclusive.
     - Meses anteriores: siempre permitido (mientras esté pending_user).
     """
-    mp = get_object_or_404(MonthlyPayment, pk=pk, technician=request.user)
+    mp = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pk, technician=request.user)
+    if mp.concepto == "coordinacion" and not request.user.tiene_rol_coordinador:
+        raise Http404
 
     if mp.status != "pending_user":
         messages.info(
@@ -2207,6 +2248,19 @@ def user_approve_monthly(request, pk: int):
             request, "Este período aún no está habilitado para aprobación.")
         return redirect("operaciones:user_monthly_payments")
 
+    if mp.concepto == "coordinacion":
+        from .models import ProduccionCoordinacion
+        from .views_coordinacion import ESTADOS_SERVICIO_APROBADO
+
+        if request.POST.get("monto_confirmado") != format(mp.amount, ".2f") or mp.lineas_coordinacion.exclude(
+            estado=ProduccionCoordinacion.Estado.APROBADA, servicio__estado__in=ESTADOS_SERVICIO_APROBADO,
+        ).exists():
+            messages.error(request, "La producción de coordinación cambió. Revisa el detalle antes de aprobar.")
+            return redirect("operaciones:user_monthly_payments")
+        mp.lineas_coordinacion.update(
+            estado=ProduccionCoordinacion.Estado.ACEPTADA, aceptada_en=timezone.now(),
+        )
+
     mp.reject_reason = ""
     mp.status = "pending_payment"
     mp.save(update_fields=["status", "reject_reason", "updated_at"])
@@ -2223,7 +2277,9 @@ def user_reject_monthly(request, pk: int):
     - Mes en curso: permitido desde el día 26 inclusive.
     - Meses anteriores: siempre permitido (mientras esté pending_user).
     """
-    mp = get_object_or_404(MonthlyPayment, pk=pk, technician=request.user)
+    mp = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pk, technician=request.user)
+    if mp.concepto == "coordinacion" and not request.user.tiene_rol_coordinador:
+        raise Http404
     reason = (request.POST.get("reason") or "").strip()
 
     if mp.status != "pending_user":
@@ -2284,10 +2340,16 @@ def _month_aliases(token: str) -> list[str]:
 
 @login_required
 def produccion_tecnico(request):
+    if request.GET.get("vista") == "coordinacion":
+        from .views_coordinacion import mi_produccion
+
+        return mi_produccion(request)
+
     current_month = _yyyy_mm(timezone.localdate())
 
     q_text = (request.GET.get("id_claro") or "").strip()
     q_month = (request.GET.get("mes_produccion") or "").strip()
+    periodo = normalizar_mes_produccion(q_month)
 
     # 🔹 Ahora usamos raw_cantidad y luego la normalizamos / limitamos a 100
     raw_cantidad = (request.GET.get("cantidad") or "10").strip().lower()
@@ -2360,7 +2422,7 @@ def produccion_tecnico(request):
             request.user,
         )
 
-        total_current_month += parte_cm
+        total_current_month += _monto_firmado_por_estado(parte_cm, s.estado)
 
     # ============================================================
     # FILTROS
@@ -2369,8 +2431,13 @@ def produccion_tecnico(request):
     if q_month:
         cond = Q()
 
-        for alias in _month_aliases(q_month):
-            cond |= Q(mes_produccion__icontains=alias)
+        aliases = set(_month_aliases(periodo or q_month))
+        if periodo:
+            anio, mes = periodo.split("-")
+            nombre = _meses[int(mes) - 1]
+            aliases.update({q_month, f"{anio}/{mes}", f"{anio}/{int(mes)}", f"{anio}-{int(mes)}", f"{nombre} de {anio}"})
+        for alias in aliases:
+            cond |= Q(mes_produccion__iexact=alias) if periodo else Q(mes_produccion__icontains=alias)
 
         qs = qs.filter(cond)
 
@@ -2385,101 +2452,22 @@ def produccion_tecnico(request):
     # CONSTRUCCIÓN DE FILAS
     # ============================================================
 
-    filas, total_estimado = [], Decimal("0.00")
+    grupos = {}
+    for servicio in qs:
+        mes = normalizar_mes_produccion(servicio.mes_produccion)
+        etiqueta = f"{_meses[int(mes[5:]) - 1]} {mes[:4]}" if mes else "Sin período"
+        grupo = grupos.setdefault(mes or "", {"mes": etiqueta, "filas": [], "total": Decimal("0.00")})
+        monto = _monto_firmado_por_estado(obtener_monto_tecnico(servicio, request.user), servicio.estado)
+        grupo["filas"].append({
+            "du": servicio.du, "id_claro": servicio.id_claro, "id_new": servicio.id_new,
+            "region": servicio.region, "detalle_tarea": servicio.detalle_tarea,
+            "codigo_estado": servicio.estado,
+            "estado": dict(ServicioCotizado.ESTADOS).get(servicio.estado, servicio.estado.replace("_", " ").capitalize()),
+            "monto_tecnico": monto,
+        })
+        grupo["total"] += monto
 
-    qs_mes_actual = qs.filter(_cond_mes)
-    qs_otros = qs.exclude(_cond_mes)
-
-    # Parser robusto para "mes_produccion": "YYYY-MM" o "Octubre 2025"
-    def _ym_from_mes(txt: str):
-        import re
-
-        if not txt:
-            return (0, 0)
-
-        t = str(txt).strip()
-
-        # 1) Formato "YYYY-MM"
-        m = re.match(r"^\s*(\d{4})-(\d{1,2})\s*$", t)
-
-        if m:
-            y, mm = int(m.group(1)), int(m.group(2))
-            return (y, mm)
-
-        # 2) Formato "Mes YYYY" en español
-        mes_map = {
-            "enero": 1,
-            "febrero": 2,
-            "marzo": 3,
-            "abril": 4,
-            "mayo": 5,
-            "junio": 6,
-            "julio": 7,
-            "agosto": 8,
-            "septiembre": 9,
-            "setiembre": 9,
-            "octubre": 10,
-            "noviembre": 11,
-            "diciembre": 12,
-        }
-
-        m2 = re.match(
-            r"^\s*([A-Za-zÁÉÍÓÚáéíóúñÑ]+)\s+(\d{4})\s*$",
-            t,
-        )
-
-        if m2:
-            mes_txt = m2.group(1).lower()
-            y = int(m2.group(2))
-            mm = mes_map.get(mes_txt, 0)
-            return (y, mm)
-
-        return (0, 0)
-
-    def _push(s):
-        nonlocal total_estimado
-
-        asignados = list(s.trabajadores_asignados.all())
-
-        if not asignados:
-            return
-
-        # ========================================================
-        # MMOO POR TÉCNICO
-        # ========================================================
-
-        parte = obtener_monto_tecnico(
-            s,
-            request.user,
-        )
-
-        filas.append(
-            {
-                "id": s.id,
-                "du": s.du,
-                "id_claro": s.id_claro or "",
-                "id_new": s.id_new or "",
-                "region": s.region or "",
-                "mes_produccion": s.mes_produccion or "",
-                "detalle_tarea": s.detalle_tarea or "",
-                "estado": s.estado or "",
-                "monto_tecnico": parte,
-            }
-        )
-
-        total_estimado += parte
-
-    # 1) Mes actual (respetando el order_by original del queryset)
-    for s in qs_mes_actual:
-        _push(s)
-
-    # 2) Resto de meses, ordenados de más reciente a más antiguo
-    otros_ordenados = sorted(
-        list(qs_otros), key=lambda s: _ym_from_mes(s.mes_produccion), reverse=True
-    )
-
-    for s in otros_ordenados:
-        _push(s)
+    meses_ordenados = sorted(grupos, key=lambda mes: (mes == current_month, mes), reverse=True)
 
     # ============================================================
     # PAGINACIÓN
@@ -2509,7 +2497,7 @@ def produccion_tecnico(request):
             else:
                 cantidad = raw_cantidad
 
-    paginator = Paginator(filas, per_page)
+    paginator = Paginator([grupos[mes] for mes in meses_ordenados], per_page)
 
     pagina = paginator.get_page(request.GET.get("page") or 1)
 
@@ -2538,7 +2526,8 @@ def produccion_tecnico(request):
             "cantidad": cantidad,
             "id_claro": q_text,
             "mes_produccion": q_month,
-            "total_estimado": total_estimado,
+            "periodo_seleccionado": periodo or "",
+            "filtros_qs": urlencode({"id_claro": q_text, "mes_produccion": q_month, "cantidad": cantidad}),
         },
     )
 
@@ -2914,7 +2903,11 @@ def exportar_pagos_pendientes_excel(request):
         )
         .exclude(status="paid")
         .select_related("technician")
+        .prefetch_related("lineas_coordinacion__servicio__proyecto")
     )
+
+    if not (_puede_gestionar_pago_coordinacion(request.user) or request.user.es_pm):
+        pagos = pagos.filter(concepto="tecnica")
 
     if f_tecnico:
         pagos = pagos.filter(
@@ -2958,6 +2951,8 @@ def exportar_pagos_pendientes_excel(request):
 
     for pago in pagos:
         nombre = pago.technician.get_full_name() or pago.technician.username
+        if pago.concepto == "coordinacion":
+            nombre += " · Coordinación"
 
         ws.append(
             [
@@ -2988,6 +2983,13 @@ def exportar_pagos_pendientes_excel(request):
     for pago in pagos:
 
         nombre = pago.technician.get_full_name() or pago.technician.username
+        if pago.concepto == "coordinacion":
+            nombre += " · Coordinación"
+
+        if pago.concepto == "coordinacion":
+            for detalle in _detalle_pago_coordinacion(pago):
+                ws2.append([nombre, pago.month, detalle["du"], detalle["project_id"], float(detalle["subtotal"])])
+            continue
 
         cond = Q()
 

@@ -1,0 +1,86 @@
+<section class="space-y-4 {% if not revision and not produccion_unificada %}mx-auto max-w-screen-2xl p-4 sm:p-6{% endif %}">
+  {% if not produccion_unificada %}
+  <header class="{% if revision %}flex flex-wrap items-center gap-3{% else %}rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-6 py-5 text-white{% endif %}">
+    <h1 class="text-2xl font-bold">{% if revision %}Producción de coordinación{% else %}Mi producción de coordinación{% endif %}</h1>
+    <a class="inline-flex rounded-full bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+       href="{% if revision %}{% url 'operaciones:admin_monthly_payments' %}{% else %}{% url 'operaciones:user_monthly_payments' %}{% endif %}">
+      {% if revision %}Ver pagos mensuales{% else %}Ver mis pagos{% endif %}
+    </a>
+  </header>
+  {% endif %}
+  {% if revision %}
+  <form method="get" action="{% url 'operaciones:produccion_admin' %}" class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+    <input type="hidden" name="vista" value="coordinacion">
+    <label class="text-sm font-medium">DU
+      <input type="search" name="du" value="{{ du }}" placeholder="Ej. DU00000322"
+             class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+    </label>
+    <label class="text-sm font-medium">ID Claro
+      <input type="search" name="id_claro" value="{{ id_claro }}" placeholder="Ej. 08_847"
+             class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+    </label>
+    {% include "operaciones/_selector_mes_coordinacion.html" %}
+    <label class="text-sm font-medium">Coordinador
+      <select name="coordinador" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+        <option value="">Todos</option>
+        {% for persona in coordinadores %}
+          <option value="{{ persona.pk }}" {% if persona.pk|stringformat:"s" == coordinador %}selected{% endif %}>{{ persona.get_full_name|default:persona.username }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Filtrar</button>
+    <a class="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+       href="{% url 'operaciones:produccion_admin' %}?vista=coordinacion">Limpiar</a>
+    <a class="ml-auto rounded-lg bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900" href="{% url 'operaciones:administrar_tarifas' %}?vista=coordinacion">Tarifas de coordinación</a>
+  </form>
+  {% endif %}
+  {% if revision %}
+    <form method="post" class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      {% csrf_token %}
+  {% else %}
+    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+  {% endif %}
+    {% if revision %}
+      {% include "operaciones/_filas_coordinacion.html" %}
+    {% else %}
+      {% load custom_filters %}
+      <div class="flex items-center justify-between gap-3 bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-800">
+        <span>Mes de producción</span>
+        <span>Neto aprobado</span>
+      </div>
+      {% for grupo in meses_coordinacion %}
+        <details class="border-t border-slate-200">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-sky-50">
+            <span><span aria-hidden="true">▾</span> {{ grupo.mes }} <span class="ml-2 text-xs font-normal text-slate-500">{{ grupo.lineas|length }} registro{{ grupo.lineas|length|pluralize:"s" }}</span></span>
+            <span>${{ grupo.neto|formato_clp }} CLP</span>
+          </summary>
+          {% include "operaciones/_filas_coordinacion.html" with lineas=grupo.lineas %}
+        </details>
+      {% empty %}
+        <p class="p-6 text-center text-sm text-slate-500">No hay servicios de coordinación para mostrar.</p>
+      {% endfor %}
+    {% endif %}
+    {% if revision %}
+    <div class="border-t border-slate-200 p-4">
+        {{ form.non_field_errors }}
+        <div class="grid gap-3 sm:grid-cols-3">
+          {% for campo in form %}
+            <div><label class="block text-sm font-semibold" for="{{ campo.id_for_label }}">{{ campo.label }}</label>{{ campo }}{{ campo.errors }}</div>
+          {% endfor %}
+        </div>
+      <button class="mt-3 rounded-lg bg-sky-800 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-900">
+        Aplicar a seleccionados
+      </button>
+    </div>
+  </form>
+  {% else %}</div>{% endif %}
+</section>
+{% if revision %}
+<script>
+  document.getElementById("coord-todas").addEventListener("change", (evento) => {
+    evento.currentTarget.form.querySelectorAll('input[name="lineas"]').forEach((fila) => {
+      fila.checked = evento.currentTarget.checked;
+    });
+  });
+</script>
+{% endif %}

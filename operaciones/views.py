@@ -19,8 +19,9 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db.models.deletion import ProtectedError
 from django.db import models, transaction
 from django.db.models import (Case, Count, F, FloatField, IntegerField, Q, Sum,
                               Value, When)
@@ -1911,6 +1912,7 @@ def listar_servicios_pm(request):
         .select_related(
             "proyecto",
             "actividad",
+            "coordinacion__coordinador",
         )
         .order_by(
             "-fecha_creacion",
@@ -2223,6 +2225,9 @@ def listar_servicios_pm(request):
 
             return "Acciones"
 
+        if col == "13":
+            return servicio.nombre_coordinador
+
         return ""
 
     # ========================================================
@@ -2329,7 +2334,7 @@ def listar_servicios_pm(request):
     # Ahora: 13 columnas
 
     for col in range(
-        13,
+        14,
     ):
 
         vals = set()
@@ -2742,17 +2747,15 @@ def accion_masiva_cotizaciones_pm(
 
     elif accion == "eliminar":
 
-        cantidad = len(
-            servicios,
-        )
-
-        for servicio in servicios:
-            servicio.delete()
-
-        messages.success(
-            request,
-            (f"{cantidad} cotización(es) " "fueron eliminadas correctamente."),
-        )
+        cantidad = len(servicios)
+        try:
+            with transaction.atomic():
+                for servicio in servicios:
+                    servicio.delete()
+        except ProtectedError:
+            messages.error(request, "Retira de la selección las cotizaciones con registros protegidos de coordinación.")
+        else:
+            messages.success(request, f"{cantidad} cotización(es) fueron eliminadas correctamente.")
 
     # ========================================================
     # CAMBIAR MES DE PRODUCCIÓN
@@ -3305,13 +3308,12 @@ def eliminar_servicio_cotizado(request, pk):
         )
         return redirect(next_url or "operaciones:listar_servicios_pm")
 
-    if request.method == "POST":
+    try:
         servicio.delete()
+    except ProtectedError:
+        messages.error(request, "La cotización tiene registros protegidos de coordinación.")
+    else:
         messages.success(request, "Cotización eliminada correctamente.")
-        return redirect(next_url or "operaciones:listar_servicios_pm")
-
-    servicio.delete()
-    messages.success(request, "Cotización eliminada correctamente.")
     return redirect(next_url or "operaciones:listar_servicios_pm")
 
 
@@ -5192,7 +5194,7 @@ def listar_servicios_supervisor(request):
                 "ajuste_descuento",
             ]
         )
-        .select_related("actividad")
+        .select_related("actividad", "coordinacion__coordinador")
         .prefetch_related(
             "trabajadores_asignados",
             "sesion_fotos__asignaciones__tecnico",
@@ -5364,6 +5366,9 @@ def listar_servicios_supervisor(request):
         if col == "11":
             return "Acciones"
 
+        if col == "12":
+            return servicio.nombre_coordinador
+
         return ""
 
     def excel_values_for_servicio(servicio, col):
@@ -5483,7 +5488,7 @@ def listar_servicios_supervisor(request):
 
     excel_global = {}
 
-    for col in range(12):
+    for col in range(13):
         if col == 7 and not puede_ver_mmoo:
             continue
         vals = set()
@@ -5769,6 +5774,8 @@ def asignar_trabajadores(request, pk):
     from planificacion.services.asignacion_economica import (
         ErrorAsignacionEconomica, aplicar_asignacion_economica)
 
+    from .views_coordinacion import coordinadores_activos, guardar_coordinacion, tarifa_vigente
+
     next_url = request.POST.get("next") or request.GET.get("next") or ""
 
     if next_url and not next_url.startswith("/"):
@@ -5825,6 +5832,17 @@ def asignar_trabajadores(request, pk):
     if modo not in {"reasignar", "agregar"}:
         modo = "reasignar"
 
+    puede_elegir_coordinador = request.user.es_admin_general or request.user.es_pm
+    linea_coordinacion = getattr(cotizacion, "coordinacion", None)
+    coordinador_actual = (
+        linea_coordinacion.coordinador if linea_coordinacion else
+        request.user if request.user.tiene_rol("coordinador") else None
+    )
+    tarifa_coordinacion = (
+        linea_coordinacion.tarifa if linea_coordinacion and linea_coordinacion.tarifa_id
+        else tarifa_vigente(cotizacion)
+    )
+
     def mostrar_formulario(formulario):
 
         return render(
@@ -5835,6 +5853,12 @@ def asignar_trabajadores(request, pk):
                 "form": formulario,
                 "modo": modo,
                 "next_url": next_url,
+                "coordinadores": coordinadores_activos() if puede_elegir_coordinador else (),
+                "coordinador_actual": coordinador_actual,
+                "coordinador_seleccionado": request.POST.get("coordinador", str(coordinador_actual.pk) if coordinador_actual else ""),
+                "puede_elegir_coordinador": puede_elegir_coordinador,
+                "tarifa_coordinacion": tarifa_coordinacion,
+                "coordinacion_revisada": linea_coordinacion and linea_coordinacion.estado != "pendiente",
             },
         )
 
@@ -5859,6 +5883,35 @@ def asignar_trabajadores(request, pk):
             )
 
             return mostrar_formulario(form)
+
+        coordinador = coordinador_actual
+        if puede_elegir_coordinador and "coordinador" in request.POST and not dejar_pendiente:
+            elegido = request.POST["coordinador"]
+            if elegido:
+                coordinador = (
+                    coordinadores_activos().filter(pk=elegido).first()
+                    if elegido.isdecimal() and len(elegido) < 19 else None
+                )
+                if not coordinador:
+                    messages.error(request, "Selecciona un coordinador activo.")
+                    return mostrar_formulario(form)
+            else:
+                coordinador = None
+
+        if request.POST.get("guardar_solo_coordinacion") == "1":
+            if not puede_elegir_coordinador or dejar_pendiente or "coordinador" not in request.POST:
+                raise PermissionDenied
+            with transaction.atomic():
+                cotizacion = ServicioCotizado.objects.select_for_update().get(pk=cotizacion.pk)
+                registro = getattr(cotizacion, "coordinacion", None)
+                if not cotizacion.trabajadores_asignados.exists() or (
+                    registro and registro.estado != "pendiente"
+                ):
+                    messages.error(request, "La coordinación solo se puede actualizar en un servicio asignado y sin revisión.")
+                else:
+                    guardar_coordinacion(cotizacion, coordinador, mes_normalizado)
+                    messages.success(request, "Coordinación actualizada.")
+            return redirect(request.get_full_path())
 
         usa_tarifas_individuales = mes_normalizado >= "2026-10"
 
@@ -5894,7 +5947,7 @@ def asignar_trabajadores(request, pk):
             if usa_tarifas_individuales and old_ids:
 
                 pagos_protegidos = MonthlyPayment.objects.filter(
-                    technician_id__in=old_ids,
+                    concepto="tecnica", technician_id__in=old_ids,
                     month=mes_normalizado,
                     status__in={
                         "approved_user",
@@ -6121,6 +6174,11 @@ def asignar_trabajadores(request, pk):
                     # =========================================
                     # GUARDAR RESPONSABLES
                     # =========================================
+
+                    seleccion_explicita = puede_elegir_coordinador and "coordinador" in request.POST
+                    primera_coordinacion = coordinador and not hasattr(cotizacion, "coordinacion")
+                    if seleccion_explicita or primera_coordinacion:
+                        guardar_coordinacion(cotizacion, coordinador, mes_normalizado)
 
                     cotizacion.trabajadores_asignados.set(final_ids)
 
@@ -6829,6 +6887,7 @@ def mis_servicios_tecnico(request):
             "supervisor_aprobo",
             "supervisor_rechazo",
             "sitio_planificado__sitio",
+            "coordinacion__coordinador",
         )
         .distinct()
     )
@@ -7833,7 +7892,7 @@ def _confirmar_km_en_flota_si_aplica(movimiento, request_user=None):
 def mis_rendiciones(request):
     from datetime import datetime
 
-    from django.core.exceptions import ValidationError
+    from django.core.exceptions import PermissionDenied, ValidationError
     from django.core.paginator import Paginator
     from django.db import transaction
     from django.db.models import Q, Sum
@@ -8746,7 +8805,7 @@ def editar_rendicion(request, pk):
         return redirect('operaciones:mis_rendiciones')
 
     # Helpers locales
-    from django.core.exceptions import ValidationError
+    from django.core.exceptions import PermissionDenied, ValidationError
     from django.db import transaction
     from django.utils import timezone
 

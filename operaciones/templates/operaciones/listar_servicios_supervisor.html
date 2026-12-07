@@ -599,6 +599,10 @@
             <input type="checkbox" class="col-toggle accent-cyan-600" data-col="11" checked>
             <span>ACCIONES</span>
           </label>
+          <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <input type="checkbox" class="col-toggle accent-cyan-600" data-col="12" checked>
+            <span>COORDINADOR</span>
+          </label>
 
         </div>
 
@@ -839,6 +843,11 @@
               <span>ACCIONES</span><span class="excel-arrow text-gray-500">▼</span>
             </button>
           </th>
+          <th class="px-2 py-3" data-excel-col data-excel-key="12">
+              <button type="button" class="excel-header-btn flex items-center gap-1">
+                <span>COORDINADOR</span><span class="excel-arrow text-gray-500">▼</span>
+              </button>
+            </th>
         </tr>
       </thead>
 
@@ -1150,11 +1159,16 @@
                   <span class="text-gray-400 italic">Sin acciones</span>
                 {% endif %}
               </td>
+              <td class="p-2 whitespace-nowrap">
+                {% with persona=servicio.coordinacion.coordinador %}
+                  {% if persona %}{{ servicio.nombre_coordinador }}{% else %}<span class="italic text-slate-400">Sin coordinador</span>{% endif %}
+                {% endwith %}
+              </td>
             </tr>
           {% endwith %}
         {% empty %}
           <tr>
-            <td colspan="12" class="p-4 text-center text-gray-500">
+            <td colspan="13" class="p-4 text-center text-gray-500">
               No hay servicios para mostrar.
             </td>
           </tr>

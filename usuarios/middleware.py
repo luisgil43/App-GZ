@@ -254,6 +254,8 @@ def _ui_has_user_role(user) -> bool:
     - Si existen flags (es_tecnico / es_usuario), exige que alguno sea True.
     - Si NO existen en tu modelo, DEVUELVE False (para NO inventar que es usuario).
     """
+    if getattr(user, "tiene_rol_coordinador", False):
+        return True
     if hasattr(user, "es_tecnico") or hasattr(user, "es_usuario"):
         return bool(getattr(user, "es_tecnico", False) or getattr(user, "es_usuario", False))
     return False

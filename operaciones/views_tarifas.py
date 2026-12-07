@@ -4,6 +4,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -403,6 +404,32 @@ def guardar_actividad_con_tarifas(request, tecnicos):
 # ============================================================
 
 
+def actividad_asignada(actividad):
+    return ServicioCotizado.objects.filter(actividad=actividad).filter(
+        Q(trabajadores_asignados__isnull=False)
+        | Q(montos_tecnicos__isnull=False)
+        | Q(coordinacion__isnull=False)
+    ).exists() or actividad.tarifas_tecnicos.filter(utilizada=True).exists()
+
+
+def tarifa_actividad_protegida(tarifa):
+    if tarifa.utilizada:
+        return True
+
+    # Las asignaciones anteriores al registro de uso no guardaban el ID de la tarifa.
+    servicios = ServicioCotizado.objects.filter(
+        actividad_id=tarifa.actividad_id, modalidad_pago_tecnicos="tarifa_actividad",
+    ).filter(
+        Q(montos_tecnicos__tecnico_id=tarifa.tecnico_id,
+          montos_tecnicos__fecha_creacion__gte=tarifa.fecha_registro)
+        | Q(trabajadores_asignados__pk=tarifa.tecnico_id, montos_tecnicos__isnull=True)
+    ).values_list("mes_produccion", flat=True).distinct()
+    return any(
+        (normalizar_mes_produccion(mes) or "") >= tarifa.mes_vigencia
+        for mes in servicios
+    )
+
+
 def editar_tarifa_actividad(request, tecnicos):
     """
     Edita en una misma operación:
@@ -414,7 +441,7 @@ def editar_tarifa_actividad(request, tecnicos):
     El cambio de nombre afecta a la actividad compartida
     por todos los trabajadores asociados.
 
-    El cambio de tarifa crea un registro histórico nuevo.
+    Los valores se actualizan únicamente cuando la tarifa no se ha utilizado.
 
     No modifica servicios, montos aprobados ni pagos.
 
@@ -447,7 +474,7 @@ def editar_tarifa_actividad(request, tecnicos):
     with transaction.atomic():
 
         tarifa_original = get_object_or_404(
-            TarifaActividadTecnico.objects.select_related(
+            TarifaActividadTecnico.objects.select_for_update(of=("self",)).select_related(
                 "actividad",
                 "tecnico",
             ),
@@ -462,6 +489,8 @@ def editar_tarifa_actividad(request, tecnicos):
         # VALIDAR ACTIVIDAD
         # ========================================================
 
+        if tarifa_actividad_protegida(tarifa_original):
+            raise ValueError("Esta tarifa ya se usó en una asignación o cálculo y está protegida.")
         if not actividad.activa:
             raise ValueError("No se puede editar una actividad inactiva.")
 
@@ -529,6 +558,8 @@ def editar_tarifa_actividad(request, tecnicos):
         if nuevo_nombre is not None:
 
             if actividad.nombre != nuevo_nombre:
+                if actividad_asignada(actividad):
+                    raise ValueError("La actividad ya tiene asignaciones o cálculos y su nombre está protegido.")
 
                 duplicada = (
                     ActividadProyecto.objects.filter(
@@ -564,23 +595,15 @@ def editar_tarifa_actividad(request, tecnicos):
         )
 
         # ========================================================
-        # REGISTRAR NUEVA TARIFA SIN SOBRESCRIBIR HISTORIAL
-        # ========================================================
+        # ACTUALIZAR LA TARIFA SIN USO
+        # ============================================================
 
         if cambio_tarifa:
+            ultima_tarifa.monto = monto
+            ultima_tarifa.mes_vigencia = mes
+            ultima_tarifa.save(update_fields=["monto", "mes_vigencia"])
 
-            nueva_tarifa = TarifaActividadTecnico.objects.create(
-                actividad=actividad,
-                tecnico=ultima_tarifa.tecnico,
-                mes_vigencia=mes,
-                monto=monto,
-                activa=True,
-                registrado_por=request.user,
-            )
-
-        else:
-
-            nueva_tarifa = ultima_tarifa
+        nueva_tarifa = ultima_tarifa
 
     # ============================================================
     # RESULTADO
@@ -638,6 +661,8 @@ def editar_nombre_actividad(request):
 
         if actividad.nombre == nuevo_nombre:
             return actividad, False
+        if actividad_asignada(actividad):
+            raise ValueError("La actividad ya tiene asignaciones o cálculos y su nombre está protegido.")
 
         actividad.nombre = nuevo_nombre
 
@@ -791,6 +816,11 @@ def administrar_tarifas(request):
     Administradores y PM pueden configurar y editar.
     La eliminación permanece restringida a admin.
     """
+
+    if request.GET.get("vista") == "coordinacion":
+        from .views_coordinacion import tarifas
+
+        return tarifas(request)
 
     tecnicos = obtener_tecnicos_disponibles()
 
@@ -1085,6 +1115,8 @@ def administrar_tarifas(request):
     # --------------------------------------------------------
 
     tarifas_actividad_vigentes = obtener_tarifas_actividad_vigentes()
+    for tarifa in tarifas_actividad_vigentes:
+        tarifa.protegida = tarifa_actividad_protegida(tarifa)
 
     historial_actividades = TarifaActividadTecnico.objects.select_related(
         "actividad",
@@ -1185,36 +1217,15 @@ def eliminar_tarifa(request, pk):
 @rol_requerido("admin")
 @require_POST
 def eliminar_tarifa_actividad(request, pk):
-    """
-    Endpoint protegido para eliminación de tarifas por actividad.
-
-    No elimina registros históricos.
-
-    La eliminación real requiere implementar primero
-    un mecanismo de desactivación que el resolvedor
-    de tarifas de producción pueda reconocer.
-    """
-
-    tarifa = get_object_or_404(
-        TarifaActividadTecnico.objects.select_related(
-            "actividad",
-            "tecnico",
-        ),
-        pk=pk,
-    )
-
-    messages.error(
-        request,
-        (
-            "No se eliminó la tarifa de "
-            f"{tarifa.tecnico}. "
-            "La eliminación por actividad permanece "
-            "bloqueada para proteger los registros "
-            "históricos de producción y pagos."
-        ),
-    )
-
+    with transaction.atomic():
+        tarifa = get_object_or_404(TarifaActividadTecnico.objects.select_for_update(), pk=pk)
+        if tarifa_actividad_protegida(tarifa):
+            messages.error(request, "Esta tarifa ya se usó en una asignación o cálculo y no se puede eliminar.")
+        else:
+            tarifa.delete()
+            messages.success(request, "Tarifa eliminada correctamente.")
     return redirect("operaciones:administrar_tarifas")
+
 
 # ============================================================
 # ACTIVAR / DESACTIVAR TARIFA POR ACTIVIDAD
@@ -1249,6 +1260,10 @@ def cambiar_estado_tarifa_actividad(request, pk):
             ),
             pk=pk,
         )
+
+        if tarifa_actividad_protegida(tarifa):
+            messages.error(request, "Esta tarifa ya se usó en una asignación o cálculo y está protegida.")
+            return redirect("operaciones:administrar_tarifas")
 
         if accion == "activar":
 

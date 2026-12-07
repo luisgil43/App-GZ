@@ -30,16 +30,11 @@ def _has_admin_role(user) -> bool:
 
 
 def _has_user_role(user) -> bool:
-    """
-    Usuario (técnico/operativo).
-
-    ✅ REGLA TUYA:
-    - SOLO es "usuario" si explícitamente tiene es_tecnico o es_usuario en True.
-    - Si esos flags no existen en el modelo, NO inventamos → False.
-    """
-    if hasattr(user, "es_tecnico") or hasattr(user, "es_usuario"):
-        return bool(getattr(user, "es_tecnico", False) or getattr(user, "es_usuario", False))
-    return False
+    return bool(
+        getattr(user, "es_tecnico", False)
+        or getattr(user, "es_usuario", False)
+        or getattr(user, "tiene_rol_coordinador", False)
+    )
 
 
 @login_required

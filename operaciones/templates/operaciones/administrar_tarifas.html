@@ -3,7 +3,7 @@
 {% load custom_filters %}
 
 {% block title %}
-  Tarifas de Técnicos | MILTEL
+  Tarifas | MILTEL
 {% endblock %}
 
 {% block dashboard_content %}
@@ -25,11 +25,11 @@
       </div>
 
       <h1 class="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
-        Tarifas de Técnicos
+        Tarifas
       </h1>
 
       <p class="mt-2 text-sm text-slate-500">
-        Administración de tarifas individuales por proyecto, actividad y trabajador.
+        Administra los valores por proyecto y actividad.
       </p>
 
     </div>
@@ -46,6 +46,11 @@
   <!-- INFORMACIÓN -->
   <!-- ====================================================== -->
 
+  {% include "operaciones/_pestanas_coordinacion.html" with modulo="tarifas" %}
+  {% if vista_coordinacion %}
+    {% include "operaciones/tarifas_coordinacion.html" %}
+</div>
+  {% else %}
   <div class="rounded-2xl border border-blue-100 bg-blue-50 p-4">
 
     <div class="flex items-start gap-3">
@@ -67,7 +72,7 @@
           Puedes editar el nombre de una actividad, el monto y el mes de
           vigencia desde una misma fila.
 
-          Los cambios de tarifa se registran sin sobrescribir los importes anteriores.
+          Las tarifas utilizadas quedan protegidas. Puedes registrar una nueva vigencia para los próximos servicios.
         </p>
 
       </div>
@@ -803,6 +808,7 @@
               class="filaTarifaRegistrada transition hover:bg-slate-50"
               data-tarifa-id="{{ tarifa.pk }}"
               data-actividad-id="{{ tarifa.actividad.pk }}"
+              data-protegida="{{ tarifa.protegida|yesno:'true,false' }}"
               data-eliminar-url="{% url 'operaciones:eliminar_tarifa_actividad' tarifa.pk %}"
               data-nombre-actividad="{{ tarifa.actividad.nombre }}"
               data-nombre-trabajador="{{ tarifa.tecnico.get_full_name|default:tarifa.tecnico.username }}"
@@ -957,7 +963,10 @@
 
                     <button
                       type="button"
-                      {% if tarifa.activa %}
+                      {% if tarifa.protegida %}
+                        disabled
+                        title="Tarifa utilizada en una asignación o cálculo"
+                      {% elif tarifa.activa %}
                         onclick="iniciarEdicionTarifaActividad('{{ tarifa.pk }}')"
                       {% else %}
                         disabled
@@ -970,6 +979,7 @@
 
                     {% if es_admin_tarifas %}
 
+                    {% if not tarifa.protegida %}
                     <form
                       method="post"
                       action="{% url 'operaciones:cambiar_estado_tarifa_actividad' tarifa.pk %}"
@@ -1012,6 +1022,7 @@
                       {% endif %}
 
                     </form>
+                    {% endif %}
 
                     <button
                       type="button"
@@ -1628,12 +1639,10 @@
     </div>
 
 
-    <div class="mx-7 mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+    <div id="avisoTarifaProtegida" class="mx-7 mt-5 hidden rounded-xl border border-amber-200 bg-amber-50 p-4">
 
       <p class="text-xs leading-relaxed text-amber-800">
-        <strong>Protección de historial:</strong>
-        la eliminación está temporalmente bloqueada hasta implementar
-        una desactivación segura que no afecte los cálculos históricos.
+        Esta tarifa ya se utilizó en una asignación o cálculo. Su registro está protegido.
       </p>
 
     </div>
@@ -1657,12 +1666,11 @@
       </button>
 
       <button
-        type="button"
+        type="submit"
         id="botonConfirmarEliminarTarifa"
-        disabled
-        class="flex-1 cursor-not-allowed rounded-xl bg-slate-300 px-4 py-3 text-sm font-bold text-slate-500"
+        class="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
       >
-        Eliminación no disponible
+        Eliminar tarifa
       </button>
 
     </form>
@@ -1673,288 +1681,19 @@
 
 {% endif %}
 
+{% endif %}
 {% endblock %}
 
 
 {% block extra_js %}
+{% include "operaciones/_calendario_tarifas.html" %}
+{% if not vista_coordinacion %}
 
 <script>
 
   // ==========================================================
 // CALENDARIO PERSONALIZADO DE MES Y AÑO
 // ==========================================================
-
-const MESES_TARIFAS = [
-  "Enero",
-  "Febrero",
-  "Marzo",
-  "Abril",
-  "Mayo",
-  "Junio",
-  "Julio",
-  "Agosto",
-  "Septiembre",
-  "Octubre",
-  "Noviembre",
-  "Diciembre"
-];
-
-const MES_MINIMO_TARIFAS = "2026-10";
-
-let calendarioTarifasActivo = null;
-let calendarioTarifasAnio = 2026;
-
-function formatearMesTarifas(valor) {
-  if (!/^\d{4}-\d{2}$/.test(valor || "")) {
-    return "Seleccionar mes";
-  }
-
-  const [anio, mes] = valor.split("-").map(Number);
-
-  if (mes < 1 || mes > 12) {
-    return "Seleccionar mes";
-  }
-
-  return MESES_TARIFAS[mes - 1] + " " + anio;
-}
-
-function actualizarTextoMesTarifas(input) {
-  const contenedor = input.closest(".selectorMesTarifas");
-
-  if (!contenedor) {
-    return;
-  }
-
-  const texto = contenedor.querySelector(".textoMesTarifas");
-
-  if (texto) {
-    texto.textContent = formatearMesTarifas(input.value);
-  }
-}
-
-function crearSelectorMesTarifas(input) {
-  if (!input || input.dataset.calendarioInicializado === "true") {
-    return;
-  }
-
-  input.dataset.calendarioInicializado = "true";
-
-  const contenedor = document.createElement("div");
-  contenedor.className = "selectorMesTarifas relative";
-
-  input.parentNode.insertBefore(contenedor, input);
-  contenedor.appendChild(input);
-
-  // Conservamos el input original para que Django reciba YYYY-MM.
-  input.type = "hidden";
-
-  const boton = document.createElement("button");
-  boton.type = "button";
-  boton.className = [
-    "botonMesTarifas",
-    "flex w-full items-center gap-3",
-    "rounded-xl border border-slate-300",
-    "bg-white px-4 py-3 text-left",
-    "transition hover:border-cyan-400",
-    "focus:border-cyan-400 focus:outline-none",
-    "focus:ring-2 focus:ring-cyan-100"
-  ].join(" ");
-
-  boton.innerHTML = `
-    <span class="flex h-10 w-10 shrink-0 items-center
-                 justify-center rounded-xl bg-cyan-50 text-xl">
-      📅
-    </span>
-
-    <span class="min-w-0 flex-1">
-      <span class="textoMesTarifas block text-sm font-extrabold
-                   text-slate-800"></span>
-
-      <span class="block text-[11px] text-slate-400">
-        Mes y año de vigencia
-      </span>
-    </span>
-
-    <span class="text-xs text-slate-400">▼</span>
-  `;
-
-  contenedor.appendChild(boton);
-
-  const panel = document.createElement("div");
-  panel.className = [
-    "panelMesTarifas",
-    "absolute left-0 top-full z-[100]",
-    "mt-2 hidden w-[min(370px,calc(100vw-40px))]",
-    "rounded-2xl border border-slate-200",
-    "bg-white p-4 shadow-2xl"
-  ].join(" ");
-
-  panel.innerHTML = `
-    <div class="mb-4 flex items-center justify-between">
-      <button type="button"
-              class="anteriorAnioTarifas flex h-9 w-9
-                     items-center justify-center rounded-xl
-                     border border-slate-200 font-bold
-                     text-slate-600 hover:bg-slate-50">
-        ‹
-      </button>
-
-      <div class="text-center">
-        <p class="text-[10px] font-bold uppercase
-                  tracking-wider text-slate-400">
-          Año
-        </p>
-        <p class="anioCalendarioTarifas text-xl font-extrabold
-                  text-slate-900"></p>
-      </div>
-
-      <button type="button"
-              class="siguienteAnioTarifas flex h-9 w-9
-                     items-center justify-center rounded-xl
-                     border border-slate-200 font-bold
-                     text-slate-600 hover:bg-slate-50">
-        ›
-      </button>
-    </div>
-
-    <div class="mesesCalendarioTarifas grid grid-cols-3 gap-2"></div>
-  `;
-
-  contenedor.appendChild(panel);
-
-  boton.addEventListener("click", function(event) {
-    event.stopPropagation();
-    abrirCalendarioMes(input.id);
-  });
-
-  panel.querySelector(".anteriorAnioTarifas")
-    .addEventListener("click", function() {
-      if (calendarioTarifasAnio > 2026) {
-        calendarioTarifasAnio--;
-        renderizarCalendarioTarifas();
-      }
-    });
-
-  panel.querySelector(".siguienteAnioTarifas")
-    .addEventListener("click", function() {
-      calendarioTarifasAnio++;
-      renderizarCalendarioTarifas();
-    });
-
-  actualizarTextoMesTarifas(input);
-}
-
-function renderizarCalendarioTarifas() {
-  if (!calendarioTarifasActivo) {
-    return;
-  }
-
-  const input = calendarioTarifasActivo;
-  const panel = input.closest(".selectorMesTarifas")
-    .querySelector(".panelMesTarifas");
-
-  const titulo = panel.querySelector(".anioCalendarioTarifas");
-  const cuadricula = panel.querySelector(".mesesCalendarioTarifas");
-
-  titulo.textContent = calendarioTarifasAnio;
-  cuadricula.innerHTML = "";
-
-  MESES_TARIFAS.forEach(function(nombre, indice) {
-    const mes = String(indice + 1).padStart(2, "0");
-    const valor = calendarioTarifasAnio + "-" + mes;
-
-    const seleccionado = input.value === valor;
-    const deshabilitado = valor < MES_MINIMO_TARIFAS;
-
-    const boton = document.createElement("button");
-    boton.type = "button";
-    boton.textContent = nombre;
-    boton.disabled = deshabilitado;
-
-    boton.className = seleccionado
-      ? "rounded-xl bg-cyan-600 px-2 py-3 text-xs font-extrabold text-white shadow-md"
-      : "rounded-xl border border-slate-200 bg-slate-50 px-2 py-3 text-xs font-semibold text-slate-600 transition hover:border-cyan-300 hover:bg-cyan-50";
-
-    if (deshabilitado) {
-      boton.className =
-        "cursor-not-allowed rounded-xl border border-slate-100 bg-slate-50 px-2 py-3 text-xs font-semibold text-slate-300";
-    }
-
-    boton.addEventListener("click", function() {
-      input.value = valor;
-
-      input.dispatchEvent(
-        new Event("change", { bubbles: true })
-      );
-
-      actualizarTextoMesTarifas(input);
-      cerrarCalendarioTarifas();
-    });
-
-    cuadricula.appendChild(boton);
-  });
-
-  panel.querySelector(".anteriorAnioTarifas").disabled =
-    calendarioTarifasAnio <= 2026;
-}
-
-function abrirCalendarioMes(inputId) {
-  const input = document.getElementById(inputId);
-
-  if (!input || input.disabled) {
-    return;
-  }
-
-  const contenedor = input.closest(".selectorMesTarifas");
-
-  if (!contenedor) {
-    return;
-  }
-
-  const panel = contenedor.querySelector(".panelMesTarifas");
-  const estabaAbierto = !panel.classList.contains("hidden");
-
-  cerrarCalendarioTarifas();
-
-  if (estabaAbierto) {
-    return;
-  }
-
-  calendarioTarifasActivo = input;
-
-  const anio = Number((input.value || "").slice(0, 4));
-  calendarioTarifasAnio = anio >= 2026 ? anio : 2026;
-
-  renderizarCalendarioTarifas();
-  panel.classList.remove("hidden");
-}
-
-function cerrarCalendarioTarifas() {
-  document.querySelectorAll(".panelMesTarifas").forEach(function(panel) {
-    panel.classList.add("hidden");
-  });
-
-  calendarioTarifasActivo = null;
-}
-
-document.addEventListener("click", function(event) {
-  if (!event.target.closest(".selectorMesTarifas")) {
-    cerrarCalendarioTarifas();
-  }
-});
-
-document.addEventListener("keydown", function(event) {
-  if (event.key === "Escape" && calendarioTarifasActivo) {
-    cerrarCalendarioTarifas();
-  }
-});
-
-document.addEventListener("DOMContentLoaded", function() {
-  document.querySelectorAll('input[type="month"]').forEach(function(input) {
-    crearSelectorMesTarifas(input);
-  });
-});
-
 
   // ==========================================================
   // FILTROS DE TARIFAS E HISTORIAL
@@ -3536,8 +3275,12 @@ document.addEventListener("DOMContentLoaded", function() {
       ? vigenciaElemento.textContent.trim()
       : "";
 
-    formulario.action =
-      fila.dataset.eliminarUrl;
+    formulario.action = fila.dataset.eliminarUrl;
+    const protegida = fila.dataset.protegida === "true";
+    const confirmar = document.getElementById("botonConfirmarEliminarTarifa");
+    document.getElementById("avisoTarifaProtegida").classList.toggle("hidden", !protegida);
+    confirmar.disabled = protegida;
+    confirmar.textContent = protegida ? "Eliminación no disponible" : "Eliminar tarifa";
 
     elementoAnteriorModal =
       document.activeElement;
@@ -3681,4 +3424,5 @@ document.addEventListener("DOMContentLoaded", function() {
 
 </script>
 
+{% endif %}
 {% endblock %}

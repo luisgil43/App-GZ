@@ -222,7 +222,7 @@
         </div>
 
         <!-- Cambiar a usuario -->
-        {% if request.user.is_authenticated and request.user.es_usuario %}
+        {% if request.user.es_usuario or request.user.tiene_rol_coordinador %}
 
           {% if request.user.es_admin_general or request.user.es_supervisor or request.user.es_pm or request.user.es_rrhh or request.user.es_logistica or request.user.es_prevencion or request.user.es_facturacion or request.user.es_subcontrato or request.user.is_staff %}
 

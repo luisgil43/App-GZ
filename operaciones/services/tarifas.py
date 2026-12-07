@@ -1,6 +1,8 @@
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.db import transaction
+
 from operaciones.models import (MontoTecnicoServicio, TarifaActividadTecnico,
                                 TarifaTecnico)
 
@@ -121,6 +123,7 @@ def obtener_tarifa_tecnico(tecnico, mes):
 # ============================================================
 
 
+@transaction.atomic
 def obtener_tarifa_actividad_tecnico(
     actividad,
     tecnico,
@@ -165,7 +168,7 @@ def obtener_tarifa_actividad_tecnico(
         )
 
     tarifa = (
-        TarifaActividadTecnico.objects.filter(
+        TarifaActividadTecnico.objects.select_for_update().filter(
             actividad=actividad,
             tecnico=tecnico,
             mes_vigencia__lte=mes_normalizado,
@@ -196,6 +199,9 @@ def obtener_tarifa_actividad_tecnico(
             "Debe activarse antes de utilizarla."
         )
 
+    if not tarifa.utilizada:
+        tarifa.utilizada = True
+        tarifa.save(update_fields=["utilizada"])
     return tarifa.monto
 
 

@@ -161,6 +161,7 @@ def aplicar_asignacion_economica(
     if involucrados and cambio_asignacion:
 
         pagos_protegidos = MonthlyPayment.objects.filter(
+            concepto="tecnica",
             technician_id__in=involucrados,
             month=mes_normalizado,
             status__in=ESTADOS_PAGO_PROTEGIDOS,

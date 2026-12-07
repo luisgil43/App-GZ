@@ -1,0 +1,273 @@
+<script>
+const MESES_TARIFAS = [
+  "Enero",
+  "Febrero",
+  "Marzo",
+  "Abril",
+  "Mayo",
+  "Junio",
+  "Julio",
+  "Agosto",
+  "Septiembre",
+  "Octubre",
+  "Noviembre",
+  "Diciembre"
+];
+
+const MES_MINIMO_TARIFAS = "2026-10";
+
+let calendarioTarifasActivo = null;
+let calendarioTarifasAnio = 2026;
+
+function formatearMesTarifas(valor) {
+  if (!/^\d{4}-\d{2}$/.test(valor || "")) {
+    return "Seleccionar mes";
+  }
+
+  const [anio, mes] = valor.split("-").map(Number);
+
+  if (mes < 1 || mes > 12) {
+    return "Seleccionar mes";
+  }
+
+  return MESES_TARIFAS[mes - 1] + " " + anio;
+}
+
+function actualizarTextoMesTarifas(input) {
+  const contenedor = input.closest(".selectorMesTarifas");
+
+  if (!contenedor) {
+    return;
+  }
+
+  const texto = contenedor.querySelector(".textoMesTarifas");
+
+  if (texto) {
+    texto.textContent = formatearMesTarifas(input.value);
+  }
+}
+
+function crearSelectorMesTarifas(input) {
+  if (!input || input.dataset.calendarioInicializado === "true") {
+    return;
+  }
+
+  input.dataset.calendarioInicializado = "true";
+
+  const contenedor = document.createElement("div");
+  contenedor.className = "selectorMesTarifas relative";
+
+  input.parentNode.insertBefore(contenedor, input);
+  contenedor.appendChild(input);
+
+  // Conservamos el input original para que Django reciba YYYY-MM.
+  input.type = "hidden";
+
+  const compacto = input.hasAttribute("data-mes-compacto");
+  const boton = document.createElement("button");
+  boton.type = "button";
+  boton.className = [
+    "botonMesTarifas",
+    "flex w-full items-center gap-3",
+    "rounded-xl border border-slate-300",
+    "bg-white text-left",
+    compacto ? "h-10 px-3" : "px-4 py-3",
+    "transition hover:border-cyan-400",
+    "focus:border-cyan-400 focus:outline-none",
+    "focus:ring-2 focus:ring-cyan-100"
+  ].join(" ");
+
+  boton.innerHTML = `
+    <span class="flex shrink-0 items-center justify-center bg-cyan-50
+                 ${compacto ? "h-6 w-6 rounded-md text-sm" : "h-10 w-10 rounded-xl text-xl"}">
+      📅
+    </span>
+
+    <span class="min-w-0 flex-1">
+      <span class="textoMesTarifas block text-sm font-extrabold
+                   text-slate-800"></span>
+
+      ${compacto ? "" : '<span class="block text-[11px] text-slate-400">Mes y año de vigencia</span>'}
+    </span>
+
+    <span class="text-xs text-slate-400">▼</span>
+  `;
+
+  contenedor.appendChild(boton);
+
+  const panel = document.createElement("div");
+  panel.className = [
+    "panelMesTarifas",
+    "absolute left-0 top-full z-[100]",
+    "mt-2 hidden w-[min(370px,calc(100vw-40px))]",
+    "rounded-2xl border border-slate-200",
+    "bg-white p-4 shadow-2xl"
+  ].join(" ");
+
+  panel.innerHTML = `
+    <div class="mb-4 flex items-center justify-between">
+      <button type="button"
+              class="anteriorAnioTarifas flex h-9 w-9
+                     items-center justify-center rounded-xl
+                     border border-slate-200 font-bold
+                     text-slate-600 hover:bg-slate-50">
+        ‹
+      </button>
+
+      <div class="text-center">
+        <p class="text-[10px] font-bold uppercase
+                  tracking-wider text-slate-400">
+          Año
+        </p>
+        <p class="anioCalendarioTarifas text-xl font-extrabold
+                  text-slate-900"></p>
+      </div>
+
+      <button type="button"
+              class="siguienteAnioTarifas flex h-9 w-9
+                     items-center justify-center rounded-xl
+                     border border-slate-200 font-bold
+                     text-slate-600 hover:bg-slate-50">
+        ›
+      </button>
+    </div>
+
+    <div class="mesesCalendarioTarifas grid grid-cols-3 gap-2"></div>
+  `;
+
+  contenedor.appendChild(panel);
+
+  boton.addEventListener("click", function(event) {
+    event.stopPropagation();
+    abrirCalendarioMes(input.id);
+  });
+
+  panel.querySelector(".anteriorAnioTarifas")
+    .addEventListener("click", function() {
+      if (calendarioTarifasAnio > Number((input.min || MES_MINIMO_TARIFAS).slice(0, 4))) {
+        calendarioTarifasAnio--;
+        renderizarCalendarioTarifas();
+      }
+    });
+
+  panel.querySelector(".siguienteAnioTarifas")
+    .addEventListener("click", function() {
+      calendarioTarifasAnio++;
+      renderizarCalendarioTarifas();
+    });
+
+  actualizarTextoMesTarifas(input);
+}
+
+function renderizarCalendarioTarifas() {
+  if (!calendarioTarifasActivo) {
+    return;
+  }
+
+  const input = calendarioTarifasActivo;
+  const panel = input.closest(".selectorMesTarifas")
+    .querySelector(".panelMesTarifas");
+
+  const titulo = panel.querySelector(".anioCalendarioTarifas");
+  const cuadricula = panel.querySelector(".mesesCalendarioTarifas");
+
+  titulo.textContent = calendarioTarifasAnio;
+  cuadricula.innerHTML = "";
+
+  MESES_TARIFAS.forEach(function(nombre, indice) {
+    const mes = String(indice + 1).padStart(2, "0");
+    const valor = calendarioTarifasAnio + "-" + mes;
+
+    const seleccionado = input.value === valor;
+    const deshabilitado = valor < (input.min || MES_MINIMO_TARIFAS);
+
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.textContent = nombre;
+    boton.disabled = deshabilitado;
+
+    boton.className = seleccionado
+      ? "rounded-xl bg-cyan-600 px-2 py-3 text-xs font-extrabold text-white shadow-md"
+      : "rounded-xl border border-slate-200 bg-slate-50 px-2 py-3 text-xs font-semibold text-slate-600 transition hover:border-cyan-300 hover:bg-cyan-50";
+
+    if (deshabilitado) {
+      boton.className =
+        "cursor-not-allowed rounded-xl border border-slate-100 bg-slate-50 px-2 py-3 text-xs font-semibold text-slate-300";
+    }
+
+    boton.addEventListener("click", function() {
+      input.value = valor;
+
+      input.dispatchEvent(
+        new Event("change", { bubbles: true })
+      );
+
+      actualizarTextoMesTarifas(input);
+      cerrarCalendarioTarifas();
+    });
+
+    cuadricula.appendChild(boton);
+  });
+
+  panel.querySelector(".anteriorAnioTarifas").disabled =
+    calendarioTarifasAnio <= Number((input.min || MES_MINIMO_TARIFAS).slice(0, 4));
+}
+
+function abrirCalendarioMes(inputId) {
+  const input = document.getElementById(inputId);
+
+  if (!input || input.disabled) {
+    return;
+  }
+
+  const contenedor = input.closest(".selectorMesTarifas");
+
+  if (!contenedor) {
+    return;
+  }
+
+  const panel = contenedor.querySelector(".panelMesTarifas");
+  const estabaAbierto = !panel.classList.contains("hidden");
+
+  cerrarCalendarioTarifas();
+
+  if (estabaAbierto) {
+    return;
+  }
+
+  calendarioTarifasActivo = input;
+
+  const anio = Number((input.value || "").slice(0, 4));
+  const minimo = Number((input.min || MES_MINIMO_TARIFAS).slice(0, 4));
+  calendarioTarifasAnio = Math.max(minimo, anio || new Date().getFullYear());
+
+  renderizarCalendarioTarifas();
+  panel.classList.remove("hidden");
+}
+
+function cerrarCalendarioTarifas() {
+  document.querySelectorAll(".panelMesTarifas").forEach(function(panel) {
+    panel.classList.add("hidden");
+  });
+
+  calendarioTarifasActivo = null;
+}
+
+document.addEventListener("click", function(event) {
+  if (!event.target.closest(".selectorMesTarifas")) {
+    cerrarCalendarioTarifas();
+  }
+});
+
+document.addEventListener("keydown", function(event) {
+  if (event.key === "Escape" && calendarioTarifasActivo) {
+    cerrarCalendarioTarifas();
+  }
+});
+
+document.addEventListener("DOMContentLoaded", function() {
+  document.querySelectorAll('input[type="month"]').forEach(function(input) {
+    crearSelectorMesTarifas(input);
+  });
+});
+</script>

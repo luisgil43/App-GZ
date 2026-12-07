@@ -7,6 +7,11 @@
 {% block dashboard_content %}
 <div class="bg-white shadow mt-3 -mx-3 sm:mx-0 rounded-none sm:rounded-2xl px-3 py-4 sm:p-6">
 
+{% include "operaciones/_pestanas_coordinacion.html" with modulo="produccion" %}
+{% if vista_coordinacion %}
+  {% include "operaciones/_tabla_coordinacion.html" %}
+</div>
+{% else %}
 <style>
   .campo-filtro {
     border: 2px solid #1f2937;
@@ -875,4 +880,5 @@ document.addEventListener('click', (e) => {
 </script>
 
 </div>
+{% endif %}
 {% endblock %}

@@ -1,5 +1,5 @@
 {% extends "dashboard/base.html" %}
-{% load humanize %}
+{% load humanize l10n %}
 {% load custom_filters %}
 
 {% block title %}Mis Pagos Mensuales{% endblock %}
@@ -57,7 +57,7 @@
             </button>
           </td>
 
-          <td class="p-2">{{ r.month }}</td>
+          <td class="p-2">{{ r.month }}{% if r.concepto == "coordinacion" %} · Coordinación{% endif %}</td>
 
           <!-- Total -->
          <td class="p-2 text-right">
@@ -101,6 +101,9 @@
             {% if r.status == "pending_user" %}
               <form id="approve-form-{{ r.id }}" method="post" action="{% url 'operaciones:user_approve_monthly' r.id %}" class="inline">
                 {% csrf_token %}
+                {% if r.concepto == "coordinacion" %}
+                  <input type="hidden" name="monto_confirmado" value="{{ r.amount|unlocalize }}">
+                {% endif %}
                 <!-- El submit real lo hace el modal -->
                 <button type="button"
                         class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded"

@@ -69,7 +69,7 @@
             </button>
           </td>
 
-          <td class="p-2">{{ r.display_name }}</td>
+          <td class="p-2">{{ r.display_name }}{% if r.concepto == "coordinacion" %}<span class="ml-2 rounded-full bg-sky-100 px-2 py-1 text-xs text-sky-900">Coordinación</span>{% endif %}</td>
           <td class="p-2">{{ r.week }}</td>
           <td class="p-2 text-right">$ {{ r.amount|formato_clp }} CLP</td>
           <td class="p-2">
@@ -285,7 +285,7 @@
               </button>
             </td>
 
-            <td class="p-2">{{ r.display_name }}</td>
+            <td class="p-2">{{ r.display_name }}{% if r.concepto == "coordinacion" %}<span class="ml-2 rounded-full bg-sky-100 px-2 py-1 text-xs text-sky-900">Coordinación</span>{% endif %}</td>
             <td class="p-2">{{ r.week }}</td>
             <td class="p-2 text-right">$ {{ r.amount|formato_clp }} CLP</td>
             <td class="p-2">

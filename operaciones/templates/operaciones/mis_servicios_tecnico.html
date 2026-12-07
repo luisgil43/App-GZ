@@ -760,6 +760,11 @@
                     "
                   >
                     {{ servicio.detalle_tarea }}
+                    {% if request.user.tiene_rol_coordinador %}
+                      {% with persona=servicio.coordinacion.coordinador %}
+                        <p class="mt-2 text-slate-600">Coordinador {% if persona %}{{ servicio.nombre_coordinador }}{% else %}sin asignar{% endif %}</p>
+                      {% endwith %}
+                    {% endif %}
                   </td>
 
                   <td class="p-3 font-semibold text-emerald-700 whitespace-nowrap">

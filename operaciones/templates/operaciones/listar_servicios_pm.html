@@ -721,6 +721,10 @@
           <input type="checkbox" class="col-toggle accent-cyan-600" data-col="12" checked>
           <span>ACCIONES</span>
         </label>
+          <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <input type="checkbox" class="col-toggle accent-cyan-600" data-col="13" checked>
+            <span>COORDINADOR</span>
+          </label>
 
       </div>
       </div>
@@ -1258,6 +1262,11 @@
                 </button>
               </th>
 
+            <th class="p-2" data-excel-col data-excel-key="13">
+              <button type="button" class="excel-header-btn flex items-center gap-1">
+                <span>COORDINADOR</span><span class="excel-arrow text-gray-500">▼</span>
+              </button>
+            </th>
             </tr>
 
           </thead>
@@ -1608,14 +1617,19 @@
 
                 </td>
 
-              </tr>
+              <td class="p-2 whitespace-nowrap">
+                {% with persona=servicio.coordinacion.coordinador %}
+                  {% if persona %}{{ servicio.nombre_coordinador }}{% else %}<span class="italic text-slate-400">Sin coordinador</span>{% endif %}
+                {% endwith %}
+              </td>
+            </tr>
 
             {% empty %}
 
               <tr>
 
                 <td
-                  colspan="{% if request.user.is_superuser or request.user.es_admin_general or request.user.es_pm %}14{% else %}13{% endif %}"
+                  colspan="{% if request.user.is_superuser or request.user.es_admin_general or request.user.es_pm %}15{% else %}14{% endif %}"
                   class="p-8 text-center text-slate-500"
                 >
 

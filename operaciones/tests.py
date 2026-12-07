@@ -1064,3 +1064,160 @@ class EntregableServicioTests(TestCase):
         self.assertTrue(celda.font.bold)
         self.assertTrue(celda.alignment.wrap_text)
         self.assertGreater(hoja.row_dimensions[celda.row].height, 30)
+
+
+class ProduccionCoordinacionTests(TestCase):
+    def test_tarifa_congelada_revision_independiente_y_pago(self):
+        from facturacion.models import Proyecto
+        from usuarios.models import Notificacion
+        from .models import ActividadProyecto, ProduccionCoordinacion, TarifaCoordinacion
+        from .views_produccion import _sync_monthly_totals
+
+        usuarios = get_user_model().objects
+        admin = usuarios.create_superuser(username="admin_coord")
+        coordinador = usuarios.create_user(username="coord", first_name="Leyzmar David", last_name="Suarez Quevedo")
+        coordinador.roles.add(Rol.objects.get(nombre="coordinador"))
+        tecnico = usuarios.create_user(username="tec_coord")
+        proyecto = Proyecto.objects.create(nombre="Mantenimiento Sites")
+        actividad = ActividadProyecto.objects.create(proyecto=proyecto, nombre="Correctivo")
+        TarifaCoordinacion.objects.create(actividad=actividad, vigente_desde=date(2020, 1, 1), valor=15000)
+        servicio = ServicioCotizado.objects.create(
+            proyecto=proyecto, actividad=actividad, mes_produccion="2026-11",
+            detalle_tarea="Correctivo", estado="en_progreso", monto_cotizado=50000, id_claro="08_847",
+            modalidad_pago_tecnicos="mmoo_cotizacion",
+        )
+        servicio.trabajadores_asignados.add(tecnico)
+        MontoTecnicoServicio.objects.create(servicio=servicio, tecnico=tecnico, monto=20000)
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+        asignacion = reverse("operaciones:asignar_cotizacion", args=[servicio.pk])
+        revision = reverse("operaciones:produccion_admin") + "?vista=coordinacion"
+        propia = reverse("operaciones:produccion_tecnico") + "?vista=coordinacion"
+        tarifas = reverse("operaciones:administrar_tarifas") + "?vista=coordinacion"
+        self.assertContains(self.client.get(tarifas), "Configurar tarifa de coordinación")
+        self.assertContains(self.client.get(tarifas), "panelMesTarifas")
+        otra_actividad = ActividadProyecto.objects.create(
+            proyecto=Proyecto.objects.create(nombre="Otro proyecto"), nombre="Inspección",
+        )
+        campos = {"proyecto": proyecto.pk, "actividad": otra_actividad.pk, "vigente_desde": "2099-02", "valor": "31000"}
+        self.assertContains(self.client.post(tarifas, campos), "Selecciona una actividad del proyecto elegido.")
+        self.assertEqual(self.client.post(tarifas, {**campos, "actividad": actividad.pk}).status_code, 302)
+        self.assertTrue(TarifaCoordinacion.objects.filter(actividad=actividad, vigente_desde=date(2099, 2, 1)).exists())
+        self.assertContains(self.client.get(revision), "Producción de coordinación")
+        self.assertContains(self.client.get(asignacion), "Coordinador del servicio")
+        self.assertEqual(self.client.post(asignacion, {
+            "guardar_solo_coordinacion": "1", "coordinador": coordinador.pk,
+        }).status_code, 302)
+        for vista, clave in (("listar_servicios_pm", "13"), ("listar_servicios_supervisor", "12")):
+            respuesta = self.client.get(
+                reverse(f"operaciones:{vista}"), {"excel_filters": json.dumps({clave: ["Leyzmar Suarez"]})},
+            )
+            self.assertContains(respuesta, f'data-excel-key="{clave}"')
+            self.assertContains(respuesta, "COORDINADOR")
+            self.assertContains(respuesta, "Leyzmar Suarez")
+            self.assertContains(respuesta, f"DU{servicio.du}")
+            sin_coincidencia = self.client.get(
+                reverse(f"operaciones:{vista}"), {"excel_filters": json.dumps({clave: ["otra persona"]})},
+            )
+            self.assertNotContains(sin_coincidencia, f"DU{servicio.du}")
+        ruta_produccion = reverse("operaciones:produccion_admin")
+        for filtros in ({"du": f"DU{servicio.du}"}, {"id_claro": "08_84"}, {"mes": "2026-11"}):
+            respuesta = self.client.get(ruta_produccion, {"vista": "coordinacion", **filtros})
+            self.assertContains(respuesta, "coord-calendario")
+            self.assertEqual([registro.servicio_id for registro in respuesta.context["lineas"]], [servicio.pk])
+        respuesta = self.client.get(ruta_produccion, {"vista": "coordinacion", "id_claro": "99_999"})
+        self.assertFalse(respuesta.context["lineas"].exists())
+        linea = ProduccionCoordinacion.objects.get(servicio=servicio)
+        self.assertEqual(linea.valor, Decimal("15000"))
+        TarifaCoordinacion.objects.create(actividad=actividad, vigente_desde=date(2020, 2, 1), valor=22000)
+        self.client.post(asignacion, {"guardar_solo_coordinacion": "1", "coordinador": coordinador.pk})
+        datos = {"lineas": [linea.pk], "decision": "aprobar", "descuento": "2500", "motivo": "Seguimiento incompleto"}
+        self.assertContains(self.client.post(revision, datos), "Selecciona servicios pendientes")
+        servicio.estado = "aprobado_supervisor"
+        servicio.save(update_fields=["estado"])
+        self.assertContains(self.client.post(revision, {**datos, "motivo": ""}), "Indica el motivo")
+        self.assertEqual(self.client.post(revision, datos).status_code, 302)
+        self.assertTrue(Notificacion.objects.filter(usuario=coordinador, mensaje__contains="Seguimiento incompleto").exists())
+        self.assertFalse(MonthlyPayment.objects.filter(concepto="coordinacion").exists())
+
+        self.client.force_login(tecnico, backend="django.contrib.auth.backends.ModelBackend")
+        vista_tecnica = reverse("operaciones:produccion_tecnico")
+        self.assertRedirects(self.client.get(propia), vista_tecnica)
+        self.assertNotContains(self.client.get(vista_tecnica), "Servicios realizados")
+        segunda = ServicioCotizado.objects.create(
+            mes_produccion="Noviembre 2026", detalle_tarea="Segunda visita",
+            monto_cotizado=50000, estado="aprobado_supervisor", modalidad_pago_tecnicos="mmoo_cotizacion",
+        )
+        segunda.trabajadores_asignados.add(tecnico)
+        MontoTecnicoServicio.objects.create(servicio=segunda, tecnico=tecnico, monto=15000)
+        mensual = self.client.get(vista_tecnica, {"mes_produccion": "2026-11"})
+        self.assertContains(mensual, "Segunda visita")
+        self.assertEqual(len(mensual.context["pagina"]), 1)
+        grupo = mensual.context["pagina"].object_list[0]
+        self.assertEqual(len(grupo["filas"]), 2)
+        self.assertEqual(grupo["total"], Decimal("35000"))
+        self.client.post(propia, {"lineas": [linea.pk]})
+        self.assertFalse(MonthlyPayment.objects.filter(concepto="coordinacion").exists())
+        self.client.force_login(coordinador, backend="django.contrib.auth.backends.ModelBackend")
+        self.assertContains(self.client.get(vista_tecnica), "Servicios realizados")
+        produccion = self.client.get(propia)
+        self.assertContains(produccion, "Seguimiento incompleto")
+        self.assertNotContains(produccion, "Aceptar producción seleccionada")
+        self.assertEqual(self.client.post(propia, {"lineas": [linea.pk]}).status_code, 405)
+        pagos = reverse("operaciones:user_monthly_payments")
+        self.assertContains(self.client.get(pagos), 'name="monto_confirmado" value="12500.00"')
+        self.client.get(pagos)
+        pago = MonthlyPayment.objects.get(concepto="coordinacion")
+        self.assertEqual(pago.amount, Decimal("12500"))
+        self.assertEqual(pago.status, "pending_user")
+        aprobar = reverse("operaciones:user_approve_monthly", args=[pago.pk])
+        self.client.post(aprobar, {"monto_confirmado": "10000.00"})
+        pago.refresh_from_db()
+        self.assertEqual(pago.status, "pending_user")
+        self.client.post(aprobar, {"monto_confirmado": "12500.00"})
+        pago.refresh_from_db()
+        self.assertEqual(pago.status, "pending_payment")
+        linea.refresh_from_db()
+        self.assertEqual(linea.pago_id, pago.pk)
+        self.assertEqual(linea.estado, ProduccionCoordinacion.Estado.ACEPTADA)
+        _sync_monthly_totals(pago.month, importes=[(servicio, coordinador.pk, Decimal("20000"))])
+        self.assertEqual(MonthlyPayment.objects.get(concepto="tecnica").amount, Decimal("20000"))
+        pago.refresh_from_db()
+        self.assertEqual(pago.amount, Decimal("12500"))
+        self.assertEqual(self.client.post(reverse("operaciones:confirm_receipt_monthly", args=[pago.pk])).status_code, 403)
+
+
+class ProteccionTarifaActividadTests(TestCase):
+    def test_edicion_y_eliminacion_solo_para_tarifas_sin_uso(self):
+        from facturacion.models import Proyecto
+        from .models import ActividadProyecto, TarifaActividadTecnico
+        from .services.tarifas import obtener_tarifa_actividad_tecnico
+
+        usuarios = get_user_model().objects
+        admin = usuarios.create_superuser(username="admin_tarifa")
+        tecnico = usuarios.create_user(username="tec_tarifa")
+        tecnico.roles.add(Rol.objects.get_or_create(nombre="usuario")[0])
+        actividad = ActividadProyecto.objects.create(
+            proyecto=Proyecto.objects.create(nombre="Mantenimiento"), nombre="Inspección",
+        )
+        tarifa = TarifaActividadTecnico.objects.create(
+            actividad=actividad, tecnico=tecnico, mes_vigencia="2026-11", monto=10000,
+        )
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
+        url_editar = reverse("operaciones:administrar_tarifas")
+        url_eliminar = reverse("operaciones:eliminar_tarifa_actividad", args=[tarifa.pk])
+        cambios = {"tipo_formulario": "editar_tarifa_actividad", "tarifa_id": tarifa.pk, "monto": "12000"}
+        self.client.post(url_editar, cambios)
+        tarifa.refresh_from_db()
+        self.assertEqual(tarifa.monto, Decimal("12000"))
+        self.assertEqual(obtener_tarifa_actividad_tecnico(actividad, tecnico, "2026-11"), Decimal("12000"))
+        self.client.post(url_editar, {**cambios, "monto": "13000"})
+        self.client.post(url_eliminar)
+        tarifa.refresh_from_db()
+        self.assertTrue(tarifa.utilizada)
+        self.assertEqual(tarifa.monto, Decimal("12000"))
+
+        nueva = TarifaActividadTecnico.objects.create(
+            actividad=actividad, tecnico=tecnico, mes_vigencia="2026-12", monto=14000,
+        )
+        self.client.post(reverse("operaciones:eliminar_tarifa_actividad", args=[nueva.pk]))
+        self.assertFalse(TarifaActividadTecnico.objects.filter(pk=nueva.pk).exists())

@@ -194,6 +194,7 @@ def retirar_asignacion_operacional(
 
     if tecnicos_ids:
         pagos_protegidos = MonthlyPayment.objects.filter(
+            concepto="tecnica",
             technician_id__in=tecnicos_ids,
             month=mes_esperado,
             status__in=ESTADOS_PAGO_PROTEGIDOS,
