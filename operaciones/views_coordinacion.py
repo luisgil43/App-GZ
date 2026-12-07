@@ -288,8 +288,7 @@ def mi_produccion(request):
 
     lineas = _lineas().filter(coordinador=request.user)
     grupos = {}
-    visibles = lineas.exclude(Q(estado=Estado.PENDIENTE) & ~Q(servicio__estado__in=ESTADOS_SERVICIO_APROBADO))
-    for linea in visibles:
+    for linea in lineas:
         grupo = grupos.setdefault(linea.mes, {"mes": linea.mes, "lineas": [], "neto": 0})
         grupo["lineas"].append(linea)
         if linea.estado in (Estado.APROBADA, Estado.ACEPTADA):

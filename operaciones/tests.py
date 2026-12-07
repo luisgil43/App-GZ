@@ -1141,6 +1141,14 @@ class ProduccionCoordinacionTests(TestCase):
         self.client.post(asignacion, {"guardar_solo_coordinacion": "1", "coordinador": coordinador.pk})
         datos = {"lineas": [linea.pk], "decision": "aprobar", "descuento": "2500", "motivo": "Seguimiento incompleto"}
         self.assertContains(self.client.post(revision, datos), "Selecciona servicios pendientes")
+        self.client.force_login(coordinador, backend="django.contrib.auth.backends.ModelBackend")
+        personal = self.client.get(propia)
+        self.assertContains(personal, servicio.du)
+        self.assertContains(personal, "Esperando aprobación técnica")
+        self.assertContains(personal, "$0 CLP")
+        self.client.get(reverse("operaciones:user_monthly_payments"))
+        self.assertFalse(MonthlyPayment.objects.filter(concepto="coordinacion").exists())
+        self.client.force_login(admin, backend="django.contrib.auth.backends.ModelBackend")
         servicio.estado = "aprobado_supervisor"
         servicio.save(update_fields=["estado"])
         exportacion = self.client.get(reverse("operaciones:exportar_servicios_supervisor"))
