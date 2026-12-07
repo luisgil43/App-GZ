@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urlencode
 
 from django import forms
 from django.contrib import messages
@@ -6,10 +7,13 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Q, Sum
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
+
+from openpyxl import Workbook
 
 from facturacion.models import Proyecto
 from usuarios.decoradores import rol_requerido
@@ -138,6 +142,48 @@ def _lineas():
     ).order_by("-mes", "servicio__du")
 
 
+def _exportar_revision(lineas):
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = "Coordinación"
+    hoja.append(["DU", "ID Claro", "Proyecto", "Actividad", "Coordinador", "Mes",
+                 "Tarifa (CLP)", "Descuento (CLP)", "Neto (CLP)", "Estado", "Motivo"])
+
+    for linea in lineas:
+        actividad = linea.tarifa.actividad if linea.tarifa_id else linea.servicio.actividad
+        proyecto = actividad.proyecto if actividad else linea.servicio.proyecto
+        if linea.pago and linea.pago.status == "paid":
+            estado = "Pagada"
+        elif not linea.tarifa_id:
+            estado = "Pendiente de tarifa"
+        elif linea.estado == Estado.PENDIENTE and linea.servicio.estado not in ESTADOS_SERVICIO_APROBADO:
+            estado = "Esperando aprobación técnica"
+        else:
+            estado = linea.get_estado_display()
+
+        hoja.append([
+            linea.servicio.du, linea.servicio.id_claro, proyecto.nombre if proyecto else "",
+            actividad.nombre if actividad else "",
+            linea.coordinador.get_full_name().strip() or linea.coordinador.username,
+            linea.mes, linea.valor, linea.descuento, linea.neto, estado, linea.motivo,
+        ])
+        for celda in hoja[hoja.max_row]:
+            if isinstance(celda.value, str):
+                celda.data_type = "s"
+            elif 7 <= celda.column <= 9:
+                celda.number_format = '"$"#,##0'
+
+    hoja.freeze_panes = "A2"
+    hoja.auto_filter.ref = hoja.dimensions
+    for columna, ancho in zip("ABCDEFGHIJK", (14, 14, 25, 30, 28, 12, 17, 17, 17, 32, 48)):
+        hoja.column_dimensions[columna].width = ancho
+
+    respuesta = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    respuesta["Content-Disposition"] = 'attachment; filename="produccion_coordinacion.xlsx"'
+    libro.save(respuesta)
+    return respuesta
+
+
 @login_required
 @rol_requerido("admin", "pm")
 @require_http_methods(["GET", "POST"])
@@ -157,6 +203,12 @@ def revision(request):
         mes = ""
     if coordinador.isdecimal() and len(coordinador) < 19:
         lineas = lineas.filter(coordinador_id=coordinador)
+    if request.method == "GET" and request.GET.get("exportar") == "1":
+        return _exportar_revision(lineas)
+    exportar_qs = urlencode({
+        "vista": "coordinacion", "du": du, "id_claro": id_claro,
+        "mes": mes, "coordinador": coordinador, "exportar": 1,
+    })
     form = RevisionCoordinacionForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
         ids = {int(pk) for pk in request.POST.getlist("lineas") if pk.isdecimal() and len(pk) < 19}
@@ -198,7 +250,7 @@ def revision(request):
         "vista_coordinacion": True,
         "lineas": lineas, "form": form, "revision": True, "mes": mes, "du": du, "id_claro": id_claro,
         "coordinador": coordinador, "coordinadores": coordinadores_activos(),
-        "estados_aprobados": ESTADOS_SERVICIO_APROBADO,
+        "estados_aprobados": ESTADOS_SERVICIO_APROBADO, "exportar_qs": exportar_qs,
     })
 
 

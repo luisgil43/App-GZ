@@ -1103,6 +1103,7 @@ class ProduccionCoordinacionTests(TestCase):
         self.assertEqual(self.client.post(tarifas, {**campos, "actividad": actividad.pk}).status_code, 302)
         self.assertTrue(TarifaCoordinacion.objects.filter(actividad=actividad, vigente_desde=date(2099, 2, 1)).exists())
         self.assertContains(self.client.get(revision), "Producción de coordinación")
+        self.assertContains(self.client.get(revision), "Exportar a Excel")
         self.assertContains(self.client.get(asignacion), "Coordinador del servicio")
         self.assertEqual(self.client.post(asignacion, {
             "guardar_solo_coordinacion": "1", "coordinador": coordinador.pk,
@@ -1127,6 +1128,14 @@ class ProduccionCoordinacionTests(TestCase):
         respuesta = self.client.get(ruta_produccion, {"vista": "coordinacion", "id_claro": "99_999"})
         self.assertFalse(respuesta.context["lineas"].exists())
         linea = ProduccionCoordinacion.objects.get(servicio=servicio)
+        exportacion = self.client.get(revision + "&exportar=1&id_claro=08_847")
+        self.assertEqual(exportacion.status_code, 200)
+        with BytesIO(exportacion.content) as archivo:
+            libro = load_workbook(archivo, read_only=True)
+            encabezados, fila = list(libro.active.values)
+            self.assertEqual(fila[encabezados.index("Tarifa (CLP)")], 15000)
+            self.assertEqual(fila[encabezados.index("Estado")], "Esperando aprobación técnica")
+            libro.close()
         self.assertEqual(linea.valor, Decimal("15000"))
         TarifaCoordinacion.objects.create(actividad=actividad, vigente_desde=date(2020, 2, 1), valor=22000)
         self.client.post(asignacion, {"guardar_solo_coordinacion": "1", "coordinador": coordinador.pk})
@@ -1134,6 +1143,12 @@ class ProduccionCoordinacionTests(TestCase):
         self.assertContains(self.client.post(revision, datos), "Selecciona servicios pendientes")
         servicio.estado = "aprobado_supervisor"
         servicio.save(update_fields=["estado"])
+        exportacion = self.client.get(reverse("operaciones:exportar_servicios_supervisor"))
+        self.assertEqual(exportacion.status_code, 200)
+        libro = load_workbook(BytesIO(exportacion.content), read_only=True)
+        encabezados, fila = list(libro.active.values)
+        self.assertEqual(fila[encabezados.index("Coordinador")], "Leyzmar Suarez")
+        libro.close()
         self.assertContains(self.client.post(revision, {**datos, "motivo": ""}), "Indica el motivo")
         self.assertEqual(self.client.post(revision, datos).status_code, 302)
         self.assertTrue(Notificacion.objects.filter(usuario=coordinador, mensaje__contains="Seguimiento incompleto").exists())

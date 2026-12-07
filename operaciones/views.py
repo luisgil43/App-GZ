@@ -5774,7 +5774,7 @@ def asignar_trabajadores(request, pk):
     from planificacion.services.asignacion_economica import (
         ErrorAsignacionEconomica, aplicar_asignacion_economica)
 
-    from .views_coordinacion import coordinadores_activos, guardar_coordinacion, tarifa_vigente
+    from .views_coordinacion import coordinadores_activos, guardar_coordinacion
 
     next_url = request.POST.get("next") or request.GET.get("next") or ""
 
@@ -5838,11 +5838,6 @@ def asignar_trabajadores(request, pk):
         linea_coordinacion.coordinador if linea_coordinacion else
         request.user if request.user.tiene_rol("coordinador") else None
     )
-    tarifa_coordinacion = (
-        linea_coordinacion.tarifa if linea_coordinacion and linea_coordinacion.tarifa_id
-        else tarifa_vigente(cotizacion)
-    )
-
     def mostrar_formulario(formulario):
 
         return render(
@@ -5857,7 +5852,6 @@ def asignar_trabajadores(request, pk):
                 "coordinador_actual": coordinador_actual,
                 "coordinador_seleccionado": request.POST.get("coordinador", str(coordinador_actual.pk) if coordinador_actual else ""),
                 "puede_elegir_coordinador": puede_elegir_coordinador,
-                "tarifa_coordinacion": tarifa_coordinacion,
                 "coordinacion_revisada": linea_coordinacion and linea_coordinacion.estado != "pendiente",
             },
         )
@@ -6388,7 +6382,7 @@ def exportar_servicios_supervisor(request):
     Exporta los servicios disponibles para el supervisor.
 
     - Conserva las columnas existentes.
-    - Incorpora la actividad asociada al servicio.
+    - Incorpora la actividad y el coordinador asociados al servicio.
     - Mantiene los estados originales de exportación.
     - No modifica información en la base de datos.
     """
@@ -6410,7 +6404,7 @@ def exportar_servicios_supervisor(request):
                 "aprobado_supervisor",
             ]
         )
-        .select_related("actividad")
+        .select_related("actividad", "coordinacion__coordinador")
         .prefetch_related("trabajadores_asignados")
     )
 
@@ -6466,6 +6460,7 @@ def exportar_servicios_supervisor(request):
                 "Actividad": actividad,
 
                 "Asignados": asignados,
+                "Coordinador": s.nombre_coordinador,
                 "Fecha Fin": fecha_fin,
                 "Estado": dict(s.ESTADOS).get(
                     s.estado,
@@ -6494,6 +6489,7 @@ def exportar_servicios_supervisor(request):
         "Asignados",
         "Fecha Fin",
         "Estado",
+        "Coordinador",
     ]
 
     if puede_ver_mmoo:

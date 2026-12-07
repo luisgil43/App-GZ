@@ -6,6 +6,10 @@
        href="{% if revision %}{% url 'operaciones:admin_monthly_payments' %}{% else %}{% url 'operaciones:user_monthly_payments' %}{% endif %}">
       {% if revision %}Ver pagos mensuales{% else %}Ver mis pagos{% endif %}
     </a>
+    {% if revision %}
+      <a class="inline-flex rounded-full bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+         href="{% url 'operaciones:produccion_admin' %}?{{ exportar_qs }}">Exportar a Excel</a>
+    {% endif %}
   </header>
   {% endif %}
   {% if revision %}
