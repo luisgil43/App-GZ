@@ -2306,28 +2306,24 @@ def _handler_info_sitio_id_claro(texto_usuario: str, usuario: CustomUser) -> str
             "Si no lo tienes, dime el *ID SITES* o el *ID NEW*."
         )
 
-    # TELEGRAM_SITE_ACCESS_V1
-    # Un identificador conocido no concede acceso al sitio.
-    # La autorización debe derivarse de servicios asignados al usuario.
-    servicios_autorizados = ServicioCotizado.objects.filter(
-        trabajadores_asignados=usuario,
-    )
+    if not usuario.is_active:
+        return "🔒 Tu cuenta no está habilitada para consultar sitios."
 
-    from django.db.models import Q
+    acceso_global = usuario.is_superuser or usuario.roles.filter(
+        nombre__in={"supervisor", "pm", "coordinador", "admin"},
+    ).exists()
+    if not acceso_global:
+        filtros_sitio = Q(sitio_planificado__sitio_id=sitio.pk)
+        if sitio.id_claro:
+            filtros_sitio |= Q(id_claro__iexact=sitio.id_claro)
+        if sitio.id_sites_new:
+            filtros_sitio |= Q(id_new__iexact=sitio.id_sites_new)
 
-    filtros_sitio = Q(sitio_planificado__sitio_id=sitio.pk)
-
-    if sitio.id_claro:
-        filtros_sitio |= Q(id_claro__iexact=sitio.id_claro)
-
-    if sitio.id_sites_new:
-        filtros_sitio |= Q(id_new__iexact=sitio.id_sites_new)
-
-    if not servicios_autorizados.filter(filtros_sitio).exists():
-        return (
-            "🔒 No tienes una asignación autorizada para consultar "
-            "la información técnica de ese sitio."
-        )
+        if not ServicioCotizado.objects.filter(filtros_sitio, trabajadores_asignados=usuario).exists():
+            return (
+                "🔒 No tienes una asignación autorizada para consultar "
+                "la información técnica de ese sitio."
+            )
 
     msg = "📡 *Información del Sitio*\n\n"
 
@@ -4219,6 +4215,7 @@ def run_intent(
 
     if site_key_run and (
         "sitio" in tokens_run
+        or ("informacion" in tokens_run and site_key_run[1] in texto_usuario)
         or "site" in tokens_run
         or "ubicacion" in tokens_run
         or "ubicación" in tokens_run
