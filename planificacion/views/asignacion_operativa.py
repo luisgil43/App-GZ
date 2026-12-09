@@ -29,6 +29,13 @@ ROLES_ASIGNACION_OPERATIVA = [
 # ============================================================
 
 
+def _avisar_sitios_omitidos(request, resultados):
+    for resultado in resultados:
+        for sitio in resultado.get("omitidos", ()):
+            identificador = sitio["du_texto"] or sitio["id_claro"]
+            messages.warning(request, f"{identificador} sin asignar. {sitio['motivo']}")
+
+
 def _redirect_detalle_batch(
     batch_id,
 ):
@@ -196,22 +203,13 @@ def confirmar_asignacion_salida(
     # ========================================================
 
     if cantidad_omitidos:
-
-        messages.warning(
-            request,
-            (
-                f"{cantidad_omitidos} sitio(s) no fueron "
-                "asignados porque ya no se encontraban "
-                "en estado Pendiente por asignar o no "
-                "cumplían las condiciones operacionales."
-            ),
-        )
+        _avisar_sitios_omitidos(request, [resultado])
 
     # ========================================================
     # NINGUNO ASIGNADO
     # ========================================================
 
-    if not cantidad_asignados:
+    if not cantidad_asignados and not cantidad_omitidos:
 
         messages.warning(
             request,
@@ -468,7 +466,7 @@ def confirmar_asignacion_dia(
             ),
         )
 
-    else:
+    elif not cantidad_omitidos and not errores_cuadrillas:
 
         messages.warning(
             request,
@@ -483,16 +481,7 @@ def confirmar_asignacion_dia(
     # ========================================================
 
     if cantidad_omitidos:
-
-        messages.warning(
-            request,
-            (
-                f"{cantidad_omitidos} sitio(s) fueron omitidos "
-                "porque no se encontraban exactamente en "
-                "estado Pendiente por asignar o no cumplían "
-                "las validaciones operacionales."
-            ),
-        )
+        _avisar_sitios_omitidos(request, resultado["resultados"])
 
     # ========================================================
     # CUADRILLAS SIN CONFIGURACIÓN

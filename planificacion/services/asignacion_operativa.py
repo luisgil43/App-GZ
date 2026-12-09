@@ -1,5 +1,7 @@
 # planificacion/services/asignacion_operativa.py
 
+import logging
+
 from django.db import transaction
 
 from operaciones.models import ServicioCotizado
@@ -11,6 +13,8 @@ from planificacion.services.asignacion_tecnicos import \
 # ============================================================
 # ESTADO OPERACIONAL ADMITIDO PARA ASIGNACIÓN MASIVA
 # ============================================================
+
+logger = logging.getLogger(__name__)
 
 ESTADO_SERVICIO_ASIGNABLE = "aprobado_pendiente"
 
@@ -823,18 +827,16 @@ def asignar_salida_completa(
                 enviar_notificaciones=True,
             )
 
-        except Exception as exc:
-
+        except ValueError as exc:
             evaluacion["asignable"] = False
-
-            evaluacion["motivo"] = str(
-                exc,
-            )
-
-            omitidos.append(
-                evaluacion,
-            )
-
+            evaluacion["motivo"] = str(exc)
+            omitidos.append(evaluacion)
+            continue
+        except Exception:
+            logger.exception("Falló la asignación del servicio %s en la salida %s.", servicio.pk, salida.pk)
+            evaluacion["asignable"] = False
+            evaluacion["motivo"] = "Ocurrió un error al guardar la asignación. Revisa los registros de la aplicación."
+            omitidos.append(evaluacion)
             continue
 
         servicio_actualizado = resultado_servicio["servicio"]

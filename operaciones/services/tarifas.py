@@ -184,7 +184,7 @@ def obtener_tarifa_actividad_tecnico(
     if tarifa is None:
         raise TarifaNoConfigurada(
             f"No existe una tarifa por actividad "
-            f"configurada para {tecnico} "
+            f"vigente para {tecnico.get_full_name().strip() or tecnico.username} "
             f"en el período {mes_normalizado}."
         )
 
@@ -194,7 +194,7 @@ def obtener_tarifa_actividad_tecnico(
 
     if not tarifa.activa:
         raise TarifaNoConfigurada(
-            f"La tarifa de {tecnico} para la actividad "
+            f"La tarifa de {tecnico.get_full_name().strip() or tecnico.username} para la actividad "
             f"'{actividad.nombre}' está desactivada. "
             "Debe activarse antes de utilizarla."
         )

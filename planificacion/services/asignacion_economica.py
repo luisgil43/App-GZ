@@ -262,9 +262,9 @@ def aplicar_asignacion_economica(
                     )
 
                 except TarifaNoConfigurada as exc:
-
                     raise ErrorAsignacionEconomica(
-                        str(exc)
+                        f"{exc} Actividad: {servicio.actividad.nombre}. "
+                        "Revisa Operaciones → Tarifas → Técnicos."
                     ) from exc
 
                 monto_individual = _decimal_monto(

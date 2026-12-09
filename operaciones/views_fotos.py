@@ -26,8 +26,8 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Count  # ya lo tienes importado arriba
 from django.db.models import Case, IntegerField, Max, Prefetch, Value, When
-from django.http import (FileResponse, Http404, HttpResponse, HttpResponseBadRequest,
-                         JsonResponse)
+from django.http import (FileResponse, Http404, HttpResponse,
+                         HttpResponseBadRequest, JsonResponse)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -52,8 +52,10 @@ from usuarios.decoradores import rol_requerido
 
 from .models import \
     SitioMovil  # para traer ID SITES, dirección, comuna, región
-from .models import (EntregableServicio, EvidenciaFoto, PerfilRequerimientoEntregable, RequerimientoEntregable, RequisitoFoto, ServicioCotizado,
-                     SesionFotos, SesionFotoTecnico, _site_name_for)
+from .models import (EntregableServicio, EvidenciaFoto,
+                     PerfilRequerimientoEntregable, RequerimientoEntregable,
+                     RequisitoFoto, ServicioCotizado, SesionFotos,
+                     SesionFotoTecnico, _site_name_for)
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +70,9 @@ ESTADOS_ACTA = {
 # ========== Helpers ==========
 
 from .permisos_fotos import _ORIGEN_CAMARA, archivos_evidencias_habilitados
-from .views_entregables import RequerimientoEntregableForm, puede_adjuntar_entregables
+from .views_entregables import (RequerimientoEntregableForm,
+                                puede_adjuntar_entregables)
+
 
 def wasabi_client():
     return boto3.client(
@@ -724,6 +728,7 @@ def configurar_requisitos(request, servicio_id):
     # Exportar los mismos requerimientos y estados de esta pantalla.
     if request.method == "GET" and request.GET.get("formato") == "excel":
         from io import BytesIO
+
         from django.http import HttpResponse
         from django.utils.http import content_disposition_header
         from openpyxl import Workbook
@@ -3710,8 +3715,8 @@ def _xlsx_path_from_evqs(servicio, ev_qs) -> str:
       - Nunca desborda.
     """
     import os
-    from textwrap import wrap
     from tempfile import NamedTemporaryFile
+    from textwrap import wrap
 
     from django.conf import settings
     from openpyxl.drawing.image import Image as XLImage
@@ -4340,7 +4345,7 @@ def _bytes_acta_aceptacion(servicio, orden) -> bytes:
     intro = (
         f"En Santiago, con fecha <b>{fecha_txt}</b> la empresa <u><b>Grupo GZS Services</b></u> "
         f"representada por el señor Edgardo Zapata, hace entrega a <b>SITES CHILE S.A.</b>, "
-        f"representada por el señor Arturo Cabezas Meyes, otorga la recepción de los siguientes servicios:"
+        f"representada por el señor Arturo Cabezas Meyer, otorga la recepción de los siguientes servicios:"
     )
     elems += [Paragraph(intro, normal_j), Spacer(1, 6)]
 
