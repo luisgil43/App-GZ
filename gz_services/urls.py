@@ -21,6 +21,7 @@ def health_check(request):
 from django.views.generic import TemplateView
 
 urlpatterns = [
+    path("terminos/", TemplateView.as_view(template_name="public/terminos.html"), name="terminos_servicio"),
     path("privacidad/", TemplateView.as_view(template_name="public/privacidad.html"), name="politica_privacidad"),
     # Health check
     path("admin/", admin.site.urls),
