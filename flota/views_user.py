@@ -5,9 +5,12 @@ from datetime import date
 from typing import Dict, List, Optional, Tuple
 
 from django.contrib.auth.decorators import login_required
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
+from urllib.parse import urlencode
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
@@ -183,6 +186,63 @@ def _fmt_dt(dt) -> str:
     return dt.strftime("%d-%m-%Y %H:%M")
 
 
+def _respuesta_flota_movil(payload, status=200):
+    respuesta = JsonResponse(payload, status=status)
+    add_never_cache_headers(respuesta)
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta
+
+
+def _servicio_flota_movil(servicio, *, incluir_notas=False):
+    if servicio is None:
+        return None
+    resultado = {
+        "id": servicio.pk,
+        "fecha": _fmt_dt(servicio.created_at),
+        "kilometraje": servicio.kilometraje_declarado,
+        "monto": servicio.monto,
+    }
+    if incluir_notas:
+        resultado["notas"] = servicio.notes or ""
+    return resultado
+
+
+def _panel_flota_movil(panel):
+    vehiculo = panel.vehicle
+    return {
+        "id": panel.assignment.pk,
+        "patente": vehiculo.patente,
+        "marca": vehiculo.marca,
+        "modelo": vehiculo.modelo,
+        "activo": panel.assignment.active,
+        "estadoAsignacion": panel.estado_label,
+        "asignado": panel.assigned_at_label,
+        "hasta": panel.unassigned_at_label if not panel.assignment.active else None,
+        "kilometraje": vehiculo.kilometraje_actual,
+        "estadoVehiculo": vehiculo.status.name if vehiculo.status else None,
+        "mantenimientos": [{
+            "id": fila.service_type.pk,
+            "tipo": fila.service_type.name,
+            "estado": fila.status,
+            "estadoTexto": fila.status_label,
+            "proximoKm": fila.next_due_km,
+            "faltanKm": fila.remaining_km,
+            "proximaFecha": fila.next_due_date,
+            "faltanDias": fila.remaining_days,
+            "ultimoServicio": _servicio_flota_movil(fila.last_service),
+        } for fila in panel.maint_rows],
+        "historial": [{
+            "clave": grupo.key,
+            "tipo": grupo.label,
+            "total": grupo.total_count,
+            "servicios": [_servicio_flota_movil(s, incluir_notas=True) for s in grupo.rows],
+            "excel": reverse("flota:my_vehicle_history_excel") + "?" + urlencode({
+                "assignment": panel.assignment.pk, "group": grupo.key,
+            }),
+        } for grupo in panel.history_groups],
+    }
+
+
 @login_required
 def my_vehicle_dashboard(request):
     """
@@ -192,6 +252,12 @@ def my_vehicle_dashboard(request):
     - Historial agrupado por tipo, mostrando últimos N (5/10/20).
     - Si quiere más -> descarga Excel por grupo.
     """
+    from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _respuesta_flota_movil({"message": "Tu sesión de usuario no está activa."}, 403)
+
     user = request.user
     today = timezone.localdate()
     hist_limit = _parse_hist_limit(request)
@@ -329,6 +395,13 @@ def my_vehicle_dashboard(request):
             history_groups=groups,
         ))
 
+    if movil:
+        return _respuesta_flota_movil({
+            "api": "gz-mobile-vehicles-v1",
+            "limite": hist_limit,
+            "vehiculos": [_panel_flota_movil(panel) for panel in panels],
+        })
+
     return render(request, "flota/user_my_vehicle.html", {
         "today": today,
         "hist_limit": hist_limit,
@@ -343,6 +416,12 @@ def my_vehicle_history_excel(request):
     - assignment (id)
     - group (key) => "obj:12" o "legacy:combustible"
     """
+    from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _respuesta_flota_movil({"message": "Tu sesión de usuario no está activa."}, 403)
+
     user = request.user
     assignment_id = request.GET.get("assignment")
     group_key = (request.GET.get("group") or "").strip()
@@ -392,6 +471,8 @@ def my_vehicle_history_excel(request):
     elif group_key.startswith("legacy:"):
         legacy = group_key.split(":", 1)[1].strip()
         qs = qs.filter(service_type=legacy)
+        if movil:
+            qs = qs.filter(service_type_obj__isnull=True)
         rows = list(qs[:10000])
         type_label = legacy
     else:
@@ -435,4 +516,6 @@ def my_vehicle_history_excel(request):
     )
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     wb.save(response)
+    if movil:
+        add_never_cache_headers(response)
     return response

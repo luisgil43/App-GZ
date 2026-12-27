@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import secrets
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from django.db.models import Q
 from django.http import (HttpResponseBadRequest, HttpResponseForbidden,
                          JsonResponse)
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -207,6 +209,31 @@ def activar_telegram(request):
     """
     u = request.user
 
+    from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
+    if _mobile_assignment_request(request):
+        def responder(datos, status=200):
+            respuesta = JsonResponse({"api": "gz-mobile-telegram-v1", **datos}, status=status)
+            add_never_cache_headers(respuesta)
+            patch_vary_headers(respuesta, ("Accept",))
+            return respuesta
+
+        if not u.is_active or not _mobile_assignment_allowed(request):
+            return responder({"message": "Tu sesión de usuario no está activa."}, 403)
+        bot = getattr(settings, "TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+        if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", bot):
+            return responder({"message": "El bot de Telegram no está configurado."}, 503)
+        vinculado = bool(u.telegram_activo and u.telegram_chat_id)
+        if request.method == "GET":
+            return responder({"bot": bot, "vinculado": vinculado})
+        if request.method != "POST":
+            return responder({"message": "Método no permitido."}, 405)
+
+        from .services import crear_token_activacion_telegram
+
+        token = crear_token_activacion_telegram(u)
+        return responder({"enlace": f"https://t.me/{bot}?start={token}"})
+
     # TELEGRAM_SELF_ACTIVATION_V1
     if not u.is_active:
         messages.error(request, "Tu cuenta está desactivada.")
@@ -224,7 +251,11 @@ def activar_telegram(request):
 
     link = f"https://t.me/{bot_username}?start={token}"
 
-    return render(request, "bot_gz/activar_telegram.html", {
+    respuesta = render(request, "bot_gz/activar_telegram.html", {
         "telegram_link": link,
         "bot_username": bot_username,
     })
+
+    add_never_cache_headers(respuesta)
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta

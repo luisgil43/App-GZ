@@ -136,6 +136,19 @@ def aplicar_asignacion_economica(
         servicio.modalidad_pago_tecnicos or ""
     ).strip()
 
+    if (
+        final_ids
+        and not old_ids
+        and servicio.actividad_id
+        and servicio.actividad.es_correctivo
+        and modalidad != "mmoo_cotizacion"
+        and not servicio.montos_tecnicos.exists()
+    ):
+        raise ErrorAsignacionEconomica(
+            "Este correctivo requiere la MMOO de la cotización. "
+            "Edita la cotización e ingresa el monto de mano de obra en CLP antes de asignar."
+        )
+
     usa_tarifa_actividad = (
         modalidad == "tarifa_actividad"
     )

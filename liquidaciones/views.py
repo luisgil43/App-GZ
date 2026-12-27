@@ -13,6 +13,8 @@ import fitz  # PyMuPDF
 import requests
 from dal import autocomplete
 from django.conf import settings
+from rrhh.mobile import autorizacion_movil, fecha as fecha_movil, responder
+
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
@@ -145,6 +147,7 @@ def admin_lista_liquidaciones(request):
 
 
 @login_required
+@autorizacion_movil
 def listar_liquidaciones(request):
     usuario = request.user
 
@@ -187,6 +190,20 @@ def listar_liquidaciones(request):
         "anio":   anio,
         "estado": estado,
     }
+
+    if request.rrhh_movil:
+        return responder({
+            "pagina": pagina.number, "paginas": pagina.paginator.num_pages, "cantidad": cantidad_int,
+            "meses": list(MESES_ESPANOL.items()), "anios": list(años),
+            "liquidaciones": [{
+                "id": item.pk, "periodo": f"{item.nombre_mes} {item.año}",
+                "firmada": bool(item.pdf_firmado), "fecha": fecha_movil(item.fecha_firma),
+                "original": reverse("liquidaciones:ver_pdf", args=[item.pk]) if item.archivo_pdf_liquidacion else None,
+                "archivo": reverse("liquidaciones:descargar_pdf", args=[item.pk]) if item.pdf_firmado else None,
+                "firmar": reverse("liquidaciones:firmar_liquidacion", args=[item.pk])
+                if item.archivo_pdf_liquidacion and not item.pdf_firmado else None,
+            } for item in pagina],
+        })
 
     return render(request, 'liquidaciones/listar.html', {
         "pagina":   pagina,
@@ -322,6 +339,7 @@ TEXTO_HUELLA_LIQUIDACION = (
 
 
 @login_required
+@autorizacion_movil
 def firmar_liquidacion(request, pk):
     usuario = request.user
     liquidacion = get_object_or_404(Liquidacion, pk=pk, tecnico=usuario)
@@ -371,6 +389,12 @@ def firmar_liquidacion(request, pk):
     if not usuario.firma_digital or not usuario.firma_digital.name:
         messages.warning(request, "Debes registrar tu firma digital primero.")
         return redirect('liquidaciones:registrar_firma')
+
+    if request.rrhh_movil and request.method == "POST":
+        if liquidacion.pdf_firmado:
+            return responder({"message": "Esta liquidación ya tiene un ejemplar firmado."}, 409)
+        if request.POST.get("confirmo_firma") != "on":
+            return responder({"message": "Confirma que revisaste la liquidación."}, 400)
 
     if request.method == 'POST':
         etapa = 'leer PDF original'
@@ -529,6 +553,15 @@ def firmar_liquidacion(request, pk):
                 return redirect("liquidaciones:firmar_liquidacion", pk=pk)
             logger.error(f"[firmar_liquidacion] Error: {e}")
             return HttpResponseBadRequest(f"Error al firmar: {e}")
+
+    if request.rrhh_movil:
+        return responder({
+            "texto": TEXTO_FIRMA_LIQUIDACION,
+            "textoHuella": TEXTO_HUELLA_LIQUIDACION if registro_huella else "",
+            "documento": signing.dumps(identidad_documento, salt=SELLO_FIRMA_LIQUIDACION) if firma_trazable else "",
+            "original": reverse("liquidaciones:ver_pdf", args=[pk]),
+            "firma": usuario.firma_digital.url,
+        })
 
     return render(request, 'liquidaciones/firmar.html', {
         'liquidacion': liquidacion,
@@ -1240,6 +1273,8 @@ def rectificar_liquidacion(request, pk):
                 archivo.save(f"rectificada-{uuid.uuid4().hex}.pdf", form.cleaned_data["archivo"], save=False)
                 # El guardado habitual elimina los archivos reemplazados. Aquí quedan en el historial.
                 filas.update(archivo_pdf_liquidacion=archivo.name, pdf_firmado=None, fecha_firma=None, firmada=False)
+                from usuarios.push import programar
+                programar("liquidacion", [vigente.tecnico_id], vigente.pk, filas.db)
                 crear_notificacion(
                     usuario=vigente.tecnico, tipo="info", url=reverse("liquidaciones:listar"),
                     mensaje="Tienes una liquidación corregida disponible para revisar y firmar.",

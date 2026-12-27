@@ -8,6 +8,9 @@ class UsuariosConfig(AppConfig):
 
     def ready(self):
         import usuarios.signals  # Señales
+        from .push import conectar_eventos
+
+        conectar_eventos()
         # Iniciar el scheduler SOLO si el servidor está corriendo
         if 'runserver' in sys.argv or 'gunicorn' in sys.argv:
             from . import schedulers

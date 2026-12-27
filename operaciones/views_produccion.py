@@ -1956,6 +1956,27 @@ def admin_unpay_monthly(request, pk: int):
     return redirect("operaciones:admin_monthly_payments")
 
 
+def _contexto_produccion_movil(request):
+    from .views import _mobile_assignment_allowed, _mobile_assignment_request
+    movil = _mobile_assignment_request(request)
+    return movil, not movil or _mobile_assignment_allowed(request)
+
+
+def _json_produccion(payload, status=200):
+    from django.utils.cache import add_never_cache_headers, patch_vary_headers
+    respuesta = JsonResponse(payload, status=status)
+    add_never_cache_headers(respuesta)
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta
+
+
+def _respuesta_accion_pago(request, movil, nivel, mensaje, status=200):
+    if movil:
+        return _json_produccion({"ok": status < 400, "message": mensaje}, status)
+    messages.add_message(request, nivel, mensaje)
+    return redirect("operaciones:user_monthly_payments")
+
+
 @login_required
 def user_monthly_payments(request):
     """
@@ -1966,6 +1987,10 @@ def user_monthly_payments(request):
     - Muestra el desglose por DU y el total mensual.
     - Conserva las reglas existentes de aprobación y rechazo.
     """
+
+    movil, autorizado = _contexto_produccion_movil(request)
+    if not autorizado:
+        return _json_produccion({"message": "Tu sesión de usuario no está activa."}, 403)
 
     if request.user.tiene_rol_coordinador:
         from .views_coordinacion import preparar_pagos_coordinacion
@@ -2134,6 +2159,25 @@ def user_monthly_payments(request):
 
     can_approve_today = today.day >= 26
 
+    if movil:
+        pagos = []
+        for mp in mine:
+            pendiente = mp.status == "pending_user"
+            habilitado = pendiente and (
+                _is_past_period(mp) or (_is_current_period(mp) and can_approve_today)
+            )
+            pagos.append({
+                "id": mp.pk, "mes": mp.month, "concepto": mp.concepto,
+                "monto": mp.display_amount, "estado": mp.status,
+                "motivo": mp.reject_reason, "mesPagado": mp.paid_month,
+                "comprobante": mp.receipt.url if mp.receipt else None,
+                "desglose": mp.details,
+                "aprobar": reverse("operaciones:user_approve_monthly", args=[mp.pk]) if habilitado else None,
+                "rechazar": reverse("operaciones:user_reject_monthly", args=[mp.pk]) if habilitado else None,
+                "disponibleDesde": f"{mp.month}-26" if pendiente and not habilitado else None,
+            })
+        return _json_produccion({"api": "gz-mobile-payments-v1", "mesActual": current_month, "pagos": pagos})
+
     from django.utils.crypto import salted_hmac
 
     session_key = request.session.session_key or ""
@@ -2227,26 +2271,28 @@ def user_approve_monthly(request, pk: int):
     - Mes en curso: permitido desde el día 26 inclusive.
     - Meses anteriores: siempre permitido (mientras esté pending_user).
     """
+    movil, autorizado = _contexto_produccion_movil(request)
+    if not autorizado:
+        return _json_produccion({"message": "Tu sesión de usuario no está activa."}, 403)
     mp = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pk, technician=request.user)
     if mp.concepto == "coordinacion" and not request.user.tiene_rol_coordinador:
         raise Http404
 
     if mp.status != "pending_user":
-        messages.info(
-            request, "Sólo puedes aprobar cuando está 'Pendiente de mi aprobación'.")
-        return redirect("operaciones:user_monthly_payments")
+        return _respuesta_accion_pago(request, movil, messages.INFO, "Sólo puedes aprobar cuando está 'Pendiente de mi aprobación'.", 409)
 
     today = timezone.localdate()
     if _is_current_period(mp):
         if today.day < 26:
-            messages.info(
-                request, "Sólo puedes aprobar/rechazar desde el día 26 de cada mes (mes en curso).")
-            return redirect("operaciones:user_monthly_payments")
+            return _respuesta_accion_pago(request, movil, messages.INFO, "Sólo puedes aprobar/rechazar desde el día 26 de cada mes (mes en curso).", 409)
     elif not _is_past_period(mp):
         # Caso futuro (no debería ocurrir normalmente)
-        messages.info(
-            request, "Este período aún no está habilitado para aprobación.")
-        return redirect("operaciones:user_monthly_payments")
+        return _respuesta_accion_pago(request, movil, messages.INFO, "Este período aún no está habilitado para aprobación.", 409)
+
+    if movil and request.POST.get("monto_confirmado") != format(mp.amount, ".2f"):
+        return _respuesta_accion_pago(
+            request, movil, messages.ERROR, "El monto cambió. Actualiza y vuelve a revisar el importe.", 409,
+        )
 
     if mp.concepto == "coordinacion":
         from .models import ProduccionCoordinacion
@@ -2255,8 +2301,7 @@ def user_approve_monthly(request, pk: int):
         if request.POST.get("monto_confirmado") != format(mp.amount, ".2f") or mp.lineas_coordinacion.exclude(
             estado=ProduccionCoordinacion.Estado.APROBADA, servicio__estado__in=ESTADOS_SERVICIO_APROBADO,
         ).exists():
-            messages.error(request, "La producción de coordinación cambió. Revisa el detalle antes de aprobar.")
-            return redirect("operaciones:user_monthly_payments")
+            return _respuesta_accion_pago(request, movil, messages.ERROR, "La producción de coordinación cambió. Revisa el detalle antes de aprobar.", 400)
         mp.lineas_coordinacion.update(
             estado=ProduccionCoordinacion.Estado.ACEPTADA, aceptada_en=timezone.now(),
         )
@@ -2264,8 +2309,7 @@ def user_approve_monthly(request, pk: int):
     mp.reject_reason = ""
     mp.status = "pending_payment"
     mp.save(update_fields=["status", "reject_reason", "updated_at"])
-    messages.success(request, "Monto aprobado. Esperando pago.")
-    return redirect("operaciones:user_monthly_payments")
+    return _respuesta_accion_pago(request, movil, messages.SUCCESS, "Monto aprobado. Esperando pago.", 200)
 
 
 @login_required
@@ -2277,36 +2321,31 @@ def user_reject_monthly(request, pk: int):
     - Mes en curso: permitido desde el día 26 inclusive.
     - Meses anteriores: siempre permitido (mientras esté pending_user).
     """
+    movil, autorizado = _contexto_produccion_movil(request)
+    if not autorizado:
+        return _json_produccion({"message": "Tu sesión de usuario no está activa."}, 403)
     mp = get_object_or_404(MonthlyPayment.objects.select_for_update(), pk=pk, technician=request.user)
     if mp.concepto == "coordinacion" and not request.user.tiene_rol_coordinador:
         raise Http404
     reason = (request.POST.get("reason") or "").strip()
 
     if mp.status != "pending_user":
-        messages.info(
-            request, "Sólo puedes rechazar cuando está 'Pendiente de mi aprobación'.")
-        return redirect("operaciones:user_monthly_payments")
+        return _respuesta_accion_pago(request, movil, messages.INFO, "Sólo puedes rechazar cuando está 'Pendiente de mi aprobación'.", 409)
     if not reason:
-        messages.error(request, "Debes indicar un motivo.")
-        return redirect("operaciones:user_monthly_payments")
+        return _respuesta_accion_pago(request, movil, messages.ERROR, "Debes indicar un motivo.", 400)
 
     today = timezone.localdate()
     if _is_current_period(mp):
         if today.day < 26:
-            messages.info(
-                request, "Sólo puedes aprobar/rechazar desde el día 26 de cada mes (mes en curso).")
-            return redirect("operaciones:user_monthly_payments")
+            return _respuesta_accion_pago(request, movil, messages.INFO, "Sólo puedes aprobar/rechazar desde el día 26 de cada mes (mes en curso).", 409)
     elif not _is_past_period(mp):
         # Caso futuro (no debería ocurrir normalmente)
-        messages.info(
-            request, "Este período aún no está habilitado para rechazo.")
-        return redirect("operaciones:user_monthly_payments")
+        return _respuesta_accion_pago(request, movil, messages.INFO, "Este período aún no está habilitado para rechazo.", 409)
 
     mp.reject_reason = reason
     mp.status = "rejected_user"
     mp.save(update_fields=["status", "reject_reason", "updated_at"])
-    messages.success(request, "Monto rechazado. Motivo guardado.")
-    return redirect("operaciones:user_monthly_payments")
+    return _respuesta_accion_pago(request, movil, messages.SUCCESS, "Monto rechazado. Motivo guardado.", 200)
 
 
 APROBADOS_OK = {"aprobado_supervisor", "aprobado_pm", "aprobado_finanzas"}
@@ -2340,6 +2379,10 @@ def _month_aliases(token: str) -> list[str]:
 
 @login_required
 def produccion_tecnico(request):
+    movil, autorizado = _contexto_produccion_movil(request)
+    if not autorizado:
+        return _json_produccion({"message": "Tu sesión de usuario no está activa."}, 403)
+
     if request.GET.get("vista") == "coordinacion":
         from .views_coordinacion import mi_produccion
 
@@ -2428,6 +2471,13 @@ def produccion_tecnico(request):
     # FILTROS
     # ============================================================
 
+    periodos = []
+    if movil:
+        periodos = sorted({
+            mes for valor in qs.order_by().values_list("mes_produccion", flat=True).distinct()
+            if (mes := normalizar_mes_produccion(valor))
+        }, reverse=True)
+
     if q_month:
         cond = Q()
 
@@ -2442,11 +2492,21 @@ def produccion_tecnico(request):
         qs = qs.filter(cond)
 
     if q_text:
-        qs = qs.filter(
-            Q(id_claro__icontains=q_text)
-            | Q(id_new__icontains=q_text)
-            | Q(detalle_tarea__icontains=q_text)
-        )
+        if movil:
+            texto = q_text.replace("_", "-")
+            qs = qs.annotate(
+                claro_busqueda=Replace("id_claro", Value("_"), Value("-")),
+                new_busqueda=Replace("id_new", Value("_"), Value("-")),
+            ).filter(
+                Q(claro_busqueda__icontains=texto) | Q(new_busqueda__icontains=texto)
+                | Q(detalle_tarea__icontains=q_text)
+            )
+        else:
+            qs = qs.filter(
+                Q(id_claro__icontains=q_text)
+                | Q(id_new__icontains=q_text)
+                | Q(detalle_tarea__icontains=q_text)
+            )
 
     # ============================================================
     # CONSTRUCCIÓN DE FILAS
@@ -2500,6 +2560,18 @@ def produccion_tecnico(request):
     paginator = Paginator([grupos[mes] for mes in meses_ordenados], per_page)
 
     pagina = paginator.get_page(request.GET.get("page") or 1)
+
+    if movil:
+        return _json_produccion({
+            "api": "gz-mobile-production-v1",
+            "mesActual": current_month_label,
+            "totalMes": total_current_month,
+            "puedeCoordinar": request.user.tiene_rol_coordinador,
+            "periodos": periodos,
+            "grupos": list(pagina.object_list),
+            "pagina": pagina.number,
+            "paginas": paginator.num_pages,
+        })
 
     from django.utils.crypto import salted_hmac
 

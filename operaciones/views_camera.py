@@ -14,6 +14,61 @@ from .views_fotos import _norm_title, upload_evidencias_ajax
 from .permisos_fotos import _ORIGEN_CAMARA
 
 
+def _sellar_captura_movil(archivo, fecha, lat, lng, accuracy, direccion):
+    from io import BytesIO
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+    with Image.open(archivo) as original:
+        imagen = ImageOps.exif_transpose(original).convert("RGB")
+    ancho, alto = imagen.size
+    tamano = max(14, round(min(ancho, alto) * 0.037))
+    for nombre in (
+        "DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ):
+        try:
+            fuente = ImageFont.truetype(nombre, tamano)
+            break
+        except OSError:
+            continue
+    else:
+        fuente = ImageFont.load_default(size=tamano)
+    dibujo = ImageDraw.Draw(imagen)
+    textos = (
+        timezone.localtime(fecha).strftime("%d-%m-%Y, %H:%M"),
+        f"{lat:.6f}, {lng:.6f} ±{round(accuracy)} m",
+        direccion or "Dirección no disponible",
+    )
+    ancho_maximo = ancho * 0.88
+    sello = []
+    for texto in textos:
+        linea = ""
+        for palabra in texto.split():
+            candidata = f"{linea} {palabra}".strip()
+            if linea and dibujo.textlength(candidata, font=fuente) > ancho_maximo:
+                sello.append(linea)
+                linea = ""
+            for letra in palabra:
+                candidata = linea + letra
+                if linea and dibujo.textlength(candidata, font=fuente) > ancho_maximo:
+                    sello.append(linea)
+                    linea = letra
+                else:
+                    linea = candidata
+            linea += " "
+        if linea.strip():
+            sello.append(linea.strip())
+    for indice, linea in enumerate(sello):
+        dibujo.text((ancho / 2, alto * 0.02 + indice * tamano * 1.2), linea,
+                    font=fuente, anchor="mt", fill="white",
+                    stroke_width=max(2, round(tamano * 0.06)), stroke_fill="#171717")
+    salida = BytesIO()
+    imagen.save(salida, "JPEG", quality=92)
+    return SimpleUploadedFile("captura.jpg", salida.getvalue(), content_type="image/jpeg")
+
+
 def _pendientes(asignacion):
     completados = {
         _norm_title(titulo)
@@ -53,6 +108,34 @@ def camera_take(request, pk):
     )
 
     if request.method == "POST":
+        mobile = request.headers.get("Accept") == "application/vnd.gz-services.mobile-assignment+json"
+        gallery = mobile and request.POST.get("origen") == "galeria"
+        if mobile:
+            from .views import _mobile_assignment_allowed
+            if not _mobile_assignment_allowed(request):
+                return JsonResponse({"ok": False, "error": "Tu sesión de usuario no está activa."}, status=403)
+        if gallery:
+            try:
+                fecha = parse_datetime(request.POST.get("client_taken_at", ""))
+                requisito_id = int(request.POST.get("req_id", ""))
+                if fecha is None or timezone.is_naive(fecha):
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError):
+                return JsonResponse({"ok": False, "error": "La selección no tiene fecha o requerimiento válido."}, status=400)
+            with transaction.atomic():
+                type(asignacion.sesion).objects.select_for_update().get(pk=asignacion.sesion_id)
+                asignacion.refresh_from_db()
+                if not servicio.trabajadores_asignados.filter(pk=request.user.pk).exists():
+                    return JsonResponse({"ok": False, "error": "Ya no estás asignado a este servicio."}, status=403)
+                existente = EvidenciaFoto.objects.filter(
+                    tecnico_sesion=asignacion, requisito_id=requisito_id, client_taken_at=fecha,
+                ).first()
+                if existente:
+                    return JsonResponse({"ok": True, "evidencia": {"id": existente.pk}})
+                if request.POST.get("req_id") not in {str(item["id"]) for item in _pendientes(asignacion)}:
+                    return JsonResponse({"ok": False, "error": "El requerimiento ya está cubierto o no está disponible."}, status=409)
+                return upload_evidencias_ajax(request, pk=asignacion.pk)
+
         try:
             lat = float(request.POST.get("lat", ""))
             lng = float(request.POST.get("lng", ""))
@@ -92,7 +175,7 @@ def camera_take(request, pk):
             if existente:
                 return JsonResponse({
                     "ok": True,
-                    "evidencia": {"id": existente.pk, "url": existente.imagen.url},
+                    "evidencia": {"id": existente.pk},
                     "requisitos": _pendientes(asignacion),
                 })
 
@@ -112,6 +195,19 @@ def camera_take(request, pk):
                     {"ok": False, "error": "El requerimiento ya está cubierto o no está disponible."},
                     status=409,
                 )
+
+            if mobile:
+                from PIL import Image
+                archivo = request.FILES.get("imagen")
+                if not archivo:
+                    return JsonResponse({"ok": False, "error": "No llegó la imagen."}, status=400)
+                try:
+                    request.FILES["imagen"] = _sellar_captura_movil(
+                        archivo, fecha, lat, lng, acc,
+                        request.POST.get("direccion_manual", "").strip()[:500],
+                    )
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    return JsonResponse({"ok": False, "error": "No se pudo preparar el sello de la foto."}, status=400)
 
             respuesta = upload_evidencias_ajax(
                 request,

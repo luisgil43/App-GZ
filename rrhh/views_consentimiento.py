@@ -16,6 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from usuarios.decoradores import rol_requerido
 
+from .mobile import autorizacion_movil, evento_autorizacion, responder
 from .models import AutorizacionDocumentacionLaboral, EntregaDocumentacionLaboral, RegistroHuellaLaboral
 
 
@@ -55,8 +56,11 @@ def _huella_codigo(trabajador_id, correo, codigo):
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
+@autorizacion_movil
 def autorizacion_documental(request):
     if not getattr(settings, "RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA", False):
+        if request.rrhh_movil:
+            return responder({"deshabilitada": True}, 409 if request.method == "POST" else 200)
         if request.method == "POST":
             raise Http404
         return render(request, "rrhh/autorizacion_documental.html", {"deshabilitada": True})
@@ -134,6 +138,18 @@ def autorizacion_documental(request):
                     request.session[CLAVE_SESION] = pendiente
                     autorizar_form.add_error("codigo", "El código ingresado es incorrecto.")
 
+    if request.rrhh_movil:
+        if request.method == "POST":
+            errores = [str(error) for form in (correo_form, autorizar_form)
+                       for lista in form.errors.values() for error in lista]
+            errores.extend(str(aviso) for aviso in messages.get_messages(request))
+            return responder({"message": " ".join(errores) or "La solicitud no es válida."}, 400)
+        return responder({
+            "deshabilitada": False,
+            "pendiente": pendiente["correo"] if pendiente else None,
+            "texto": TEXTO_AUTORIZACION,
+            "historial": [evento_autorizacion(evento) for evento in elecciones],
+        })
     return render(request, "rrhh/autorizacion_documental.html", {
         "vigente": vigente, "pendiente": pendiente, "correo_form": correo_form,
         "autorizar_form": autorizar_form, "texto_autorizacion": TEXTO_AUTORIZACION,

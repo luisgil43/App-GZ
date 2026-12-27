@@ -1042,6 +1042,10 @@ class ActividadProyecto(models.Model):
     # REPRESENTACIÓN
     # ============================================================
 
+    @property
+    def es_correctivo(self):
+        return self.nombre.strip().casefold() == "correctivo"
+
     def __str__(self):
         return f"{self.proyecto.nombre} | {self.nombre}"
 

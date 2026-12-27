@@ -347,6 +347,8 @@ logger = logging.getLogger(__name__)
 @login_required
 @rol_requerido('usuario')
 def buscar_mi_sitio(request):
+    if _mobile_assignment_request(request):
+        return _buscar_mi_sitio_movil(request)
     id_sitio = request.GET.get("id")
     sitio = None
     buscado = False
@@ -372,6 +374,62 @@ def buscar_mi_sitio(request):
         'sitio': sitio,
         'buscado': buscado
     })
+
+
+def _buscar_mi_sitio_movil(request):
+    from django.db.models import Value
+    from django.db.models.functions import Replace
+    from django.utils.cache import add_never_cache_headers, patch_vary_headers
+
+    def responder(payload, status=200):
+        respuesta = JsonResponse(payload, status=status)
+        add_never_cache_headers(respuesta)
+        patch_vary_headers(respuesta, ("Accept",))
+        return respuesta
+
+    if not _mobile_assignment_allowed(request):
+        return responder({"message": "Tu sesión de usuario no está activa."}, status=403)
+
+    identificador = request.GET.get("id", "").strip()
+    if not identificador or len(identificador) > 100:
+        return responder({"message": "Ingresa un ID de sitio válido."}, status=400)
+
+    clave = identificador.replace("_", "-")
+    coincidencias = list(
+        SitioMovil.objects.select_related("ic", "oficina_retiro_llaves").annotate(
+            busqueda_claro=Replace("id_claro", Value("_"), Value("-")),
+            busqueda_sites=Replace("id_sites", Value("_"), Value("-")),
+            busqueda_new=Replace("id_sites_new", Value("_"), Value("-")),
+        ).filter(
+            Q(busqueda_claro__iexact=clave)
+            | Q(busqueda_sites__iexact=clave)
+            | Q(busqueda_new__iexact=clave)
+        ).order_by("pk")[:2]
+    )
+    if len(coincidencias) > 1:
+        return responder({"message": "El código coincide con varios sitios. Usa el ID Sites exacto."}, status=409)
+
+    sitio = None
+    if coincidencias:
+        obj = coincidencias[0]
+        nombres = (
+            "ic", "oficina_retiro_llaves", "id_sites", "id_claro", "id_sites_new",
+            "region", "nombre", "direccion", "latitud", "longitud", "comuna",
+            "tipo_construccion", "altura", "tipo_zona", "candado_bt",
+            "condiciones_acceso", "claves", "llaves", "cantidad_llaves",
+            "observaciones_generales", "zonas_conflictivas", "alarmas", "guardias",
+            "bitacora_alarma_activa", "bitacora_alarma_activada_en",
+            "bitacora_alarma_fecha_salida", "nivel", "descripcion",
+        )
+        campos = []
+        for nombre in nombres:
+            campo = obj._meta.get_field(nombre)
+            valor = getattr(obj, nombre)
+            campos.append({"etiqueta": str(campo.verbose_name), "valor": str(valor) if valor is not None else None})
+        sitio = {"campos": campos, "latitud": obj.latitud, "longitud": obj.longitud}
+
+    return responder({"api": "gz-mobile-site-search-v1", "consulta": identificador, "sitio": sitio})
+
 
 def _registrar_actualizacion_tabla_sitios(user):
     """
@@ -3285,6 +3343,7 @@ def editar_servicio_cotizado(request, pk):
             "servicio": servicio,
             "next_url": next_url,
             "actividades_disponibles": actividades_disponibles,
+            "condiciones_economicas_protegidas": condiciones_economicas_protegidas,
         },
     )
 
@@ -4079,17 +4138,6 @@ def importar_cotizaciones(request):
                         "ACTIVIDAD es obligatoria " "desde octubre de 2026."
                     )
 
-                if modalidad not in (
-                    "tarifa_actividad",
-                    "mmoo_cotizacion",
-                ):
-
-                    raise ValueError(
-                        "MODALIDAD DE PAGO debe ser "
-                        "'tarifa_actividad' o "
-                        "'mmoo_cotizacion'."
-                    )
-
                 proyectos = Proyecto.objects.filter(nombre__iexact=nombre_proyecto)
 
                 if proyectos.count() != 1:
@@ -4118,6 +4166,20 @@ def importar_cotizaciones(request):
                     )
 
                 actividad = actividades.first()
+
+                if actividad.es_correctivo:
+                    modalidad = "mmoo_cotizacion"
+
+                if modalidad not in (
+                    "tarifa_actividad",
+                    "mmoo_cotizacion",
+                ):
+
+                    raise ValueError(
+                        "MODALIDAD DE PAGO debe ser "
+                        "'tarifa_actividad' o "
+                        "'mmoo_cotizacion'."
+                    )
 
                 # ========================================
                 # MODALIDAD TARIFA POR ACTIVIDAD
@@ -6526,6 +6588,44 @@ def exportar_servicios_supervisor(request):
     return response
 
 
+def _mobile_assignment_request(request):
+    return request.headers.get("Accept") == "application/vnd.gz-services.mobile-assignment+json"
+
+
+def _mobile_assignment_allowed(request):
+    return (
+        request.session.get("mobile_login_verified") == request.user.pk
+        and request.session.get("mobile_access_mode") == "user"
+    )
+
+
+def _mobile_assignment_action(view):
+    from functools import wraps
+    from django.views.decorators.csrf import csrf_protect
+
+    @wraps(view)
+    @csrf_protect
+    def wrapped(request, *args, **kwargs):
+        if not _mobile_assignment_request(request):
+            return view(request, *args, **kwargs)
+
+        from django.http import JsonResponse
+        if request.method != "POST":
+            return JsonResponse({"message": "Método no permitido."}, status=405)
+        if not _mobile_assignment_allowed(request):
+            return JsonResponse({"message": "Tu sesión de usuario no está activa."}, status=403)
+
+        view(request, *args, **kwargs)
+        notices = list(messages.get_messages(request))
+        success = any(notice.level == messages.SUCCESS for notice in notices)
+        return JsonResponse({
+            "ok": success,
+            "message": " ".join(str(notice) for notice in notices),
+        }, status=200 if success else 409)
+
+    return wrapped
+
+
 @login_required
 @rol_requerido("usuario")
 def mis_servicios_tecnico(request):
@@ -6554,6 +6654,11 @@ def mis_servicios_tecnico(request):
     - MMOO de cotización: respeta la distribución individual registrada.
     - Servicios históricos: conserva el cálculo anterior.
     """
+
+    mobile = _mobile_assignment_request(request)
+    if mobile and not _mobile_assignment_allowed(request):
+        from django.http import JsonResponse
+        return JsonResponse({"message": "Tu sesión de usuario no está activa."}, status=403)
 
     usuario = request.user
     hoy = timezone.localdate()
@@ -7409,6 +7514,55 @@ def mis_servicios_tecnico(request):
         ),
     ]
 
+    if mobile:
+        from django.http import JsonResponse
+        from django.urls import reverse
+
+        from planificacion.services.alarma_bitacora import estado_alarma_sitio
+
+        rows = []
+        for info in servicios_info:
+            service = info["servicio"]
+            site = info.get("sitio")
+            site_id = info["bitacora_sitio_id"]
+            assigned = info["yo_acepte"]
+            can_accept = info["puedo_aceptar"] or (
+                not assigned and service.estado in {"asignado", "rechazado_supervisor"}
+            )
+            evidence = SesionFotoTecnico.objects.filter(
+                tecnico=usuario, sesion__servicio=service,
+            ).values_list("pk", flat=True).first() if assigned else None
+
+            rows.append({
+                "id": service.pk, "du": f"DU{service.du}",
+                "idClaro": service.id_claro, "region": service.region,
+                "mes": service.mes_produccion, "idNew": service.id_new,
+                "tarea": service.detalle_tarea, "mmoo": info["monto_str"],
+                "coordinador": (service.nombre_coordinador or "Sin asignar") if usuario.tiene_rol_coordinador else None,
+                "tecnico": service.tecnico_aceptado.get_full_name() if service.tecnico_aceptado else "",
+                "estado": service.estado, "estadoTexto": service.get_estado_display(),
+                "motivo": service.motivo_rechazo or "",
+                "finalizo": info["nombre_tecnico_finalizo"],
+                "aprobo": service.supervisor_aprobo.get_full_name() if service.supervisor_aprobo else "",
+                "rechazo": service.supervisor_rechazo.get_full_name() if service.supervisor_rechazo else "",
+                "aceptado": assigned, "aceptados": info["aceptados"], "total": info["total"],
+                "maps": info["maps_url"],
+                "alarma": bool(site and site.pk == site_id and estado_alarma_sitio(site, sincronizar=False)["activa"]),
+                "sitio": reverse("planificacion:consultar_detalle_sitio_movil_tecnico", args=[site_id]) if site_id else None,
+                "bitacora": reverse("planificacion:consultar_bitacora_sitio", args=[site_id]) if site_id else None,
+                "anotaciones": info["total_bitacora"],
+                "aceptar": reverse("operaciones:aceptar_servicio", args=[service.pk]) if can_accept else None,
+                "finalizar": reverse("operaciones:finalizar_servicio", args=[service.pk]) if assigned and service.estado == "en_progreso" else None,
+                "fotos": reverse("operaciones:fotos_upload", args=[evidence]) if evidence else None,
+            })
+        result = JsonResponse({
+            "api": "gz-mobile-assignments-v1", "rows": rows,
+            "total": total_resultados, "page": pagina.number, "pages": paginator.num_pages,
+            "meses": list(meses_disponibles), "estados": estados_disponibles,
+        })
+        result["Cache-Control"] = "private, no-store"
+        return result
+
     from django.utils.crypto import salted_hmac
 
     session_key = request.session.session_key or ""
@@ -7472,6 +7626,7 @@ from django.utils import timezone
 
 @login_required
 @rol_requerido('usuario')
+@_mobile_assignment_action
 def aceptar_servicio(request, servicio_id):
     servicio = get_object_or_404(ServicioCotizado, id=servicio_id)
 
@@ -7561,6 +7716,7 @@ def aceptar_servicio(request, servicio_id):
 
 @login_required
 @rol_requerido('usuario')
+@_mobile_assignment_action
 def finalizar_servicio(request, servicio_id):
     servicio = get_object_or_404(ServicioCotizado, id=servicio_id)
 
@@ -7884,6 +8040,148 @@ def _confirmar_km_en_flota_si_aplica(movimiento, request_user=None):
 # ==========================================================
 
 
+_ESTADOS_RENDICION_EDITABLE = {
+    "pendiente_supervisor", "rechazado_supervisor", "rechazado_pm", "rechazado_finanzas",
+}
+
+
+def _json_rendiciones(datos, status=200):
+    from django.utils.cache import add_never_cache_headers, patch_vary_headers
+
+    respuesta = JsonResponse(datos, status=status)
+    add_never_cache_headers(respuesta)
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta
+
+
+def _sesion_rendiciones_inactiva():
+    return _json_rendiciones({"message": "Tu sesión de usuario no está activa."}, 403)
+
+
+def _rendicion_editable(mov):
+    return (not mov.tipo_id or mov.tipo.categoria != "abono") and mov.status in _ESTADOS_RENDICION_EDITABLE
+
+
+def _formulario_rendicion_movil(form, ruta):
+    if form.is_bound and form.errors:
+        errores = form.errors.get_json_data()
+        etiquetas = {nombre: str(campo.label or nombre) for nombre, campo in form.fields.items()}
+        mensaje = " ".join(
+            f"{etiquetas[nombre]}: {error['message']}" if nombre in etiquetas else error["message"]
+            for nombre, lista in errores.items() for error in lista
+        )
+        return _json_rendiciones({"message": mensaje or "Revisa los datos de la rendición.", "errores": errores}, 400)
+
+    nombres = (
+        "proyecto", "tipo", "vehiculo_flota", "tipo_servicio_flota", "hora_servicio_flota",
+        "kilometraje_servicio_flota", "fecha_transaccion", "rut_factura", "tipo_doc",
+        "numero_doc", "cargos", "numero_transferencia", "observaciones",
+    )
+    campos = {}
+    for nombre in nombres:
+        if nombre not in form.fields:
+            continue
+        campo = form[nombre]
+        opciones = []
+        for valor, etiqueta in getattr(campo.field, "choices", []):
+            if str(valor) == "":
+                continue
+            instancia = getattr(valor, "instance", None)
+            tipo_texto = str(etiqueta).lower()
+            opciones.append({
+                "valor": str(valor), "etiqueta": str(etiqueta),
+                "flota": nombre == "tipo" and (
+                    "servicio" in tipo_texto or getattr(instancia, "categoria", None) == "servicios"
+                ),
+            })
+        valor = campo.value()
+        if isinstance(valor, (list, tuple)):
+            valor = valor[0] if valor else None
+        campos[nombre] = {"valor": "" if valor is None else str(valor), "opciones": opciones}
+    instancia = form.instance
+    return _json_rendiciones({
+        "api": "gz-mobile-claim-form-v1", "ruta": ruta, "campos": campos,
+        "id": instancia.pk,
+        "comprobante": instancia.comprobante.url if instancia.pk and instancia.comprobante else None,
+        "validarRut": reverse("operaciones:validar_rut_ajax"),
+        "validarKm": reverse("operaciones:validar_km_servicio_flota_ajax"),
+    })
+
+
+def _render_editar_rendicion(request, plantilla, contexto):
+    if _mobile_assignment_request(request):
+        return _formulario_rendicion_movil(contexto["form"], request.path)
+    return render(request, plantilla, contexto)
+
+
+def _movimiento_rendicion_movil(mov):
+    etiquetas = {
+        "pendiente_supervisor": "Pendiente de aprobación del Supervisor",
+        "aprobado_supervisor": "Pendiente de aprobación del PM",
+        "aprobado_pm": "Pendiente de aprobación de Finanzas",
+    }
+    vehiculo = mov.vehiculo_flota
+    servicio = mov.servicio_flota
+    pendiente_abono = bool(mov.tipo_id and mov.tipo.categoria == "abono" and mov.status == "pendiente_abono_usuario")
+    acciones = {}
+    if pendiente_abono:
+        acciones["aprobar"] = reverse("operaciones:aprobar_abono", args=[mov.pk])
+        acciones["rechazar"] = reverse("operaciones:rechazar_abono", args=[mov.pk])
+    if _rendicion_editable(mov):
+        acciones["editar"] = reverse("operaciones:editar_rendicion", args=[mov.pk])
+        acciones["eliminar"] = reverse("operaciones:eliminar_rendicion", args=[mov.pk])
+    fecha = timezone.localdate(mov.fecha) if timezone.is_aware(mov.fecha) else mov.fecha.date()
+    aprobadores = [
+        {"etiqueta": etiqueta, "valor": usuario.get_full_name()}
+        for etiqueta, usuario in (
+            ("Supervisor", mov.aprobado_por_supervisor), ("PM", mov.aprobado_por_pm),
+            ("Finanzas", mov.aprobado_por_finanzas),
+        ) if usuario
+    ]
+    return {
+        "id": mov.pk, "fecha": fecha, "fechaGasto": mov.fecha_transaccion or fecha,
+        "proyecto": str(mov.proyecto) if mov.proyecto else "",
+        "tipo": str(mov.tipo) if mov.tipo else "",
+        "vehiculo": " · ".join(filter(None, (vehiculo.patente, " ".join(filter(None, (vehiculo.marca, vehiculo.modelo)))))) if vehiculo else "",
+        "tipoServicio": mov.tipo_servicio_flota_nombre or "",
+        "fechaServicio": mov.fecha_servicio_flota, "horaServicio": mov.hora_servicio_flota,
+        "kilometraje": mov.kilometraje_servicio_flota,
+        "servicio": str(servicio.service_code or servicio.pk) if servicio else "",
+        "rut": mov.rut_factura, "documento": mov.tipo_doc, "numero": mov.numero_doc,
+        "gastos": mov.cargos or 0, "abonos": mov.abonos or 0,
+        "observaciones": mov.observaciones, "estado": mov.status,
+        "estadoTexto": etiquetas.get(mov.status, mov.get_status_display()),
+        "motivo": mov.motivo_rechazo if "rechazado" in mov.status else "",
+        "kmEstado": (
+            "KM confirmado" if mov.status == "aprobado_finanzas" else
+            "KM registrado (pendiente de aprobación financiera)" if mov.status == "pendiente_supervisor" else ""
+        ) if getattr(mov, "kilometraje", None) is not None else "",
+        "aprobadores": aprobadores, "acciones": acciones,
+        "comprobante": mov.comprobante.url if mov.comprobante else None,
+    }
+
+
+def _resolver_abono_movil(request, pk, aprobar):
+    from django.db import transaction
+
+    if not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
+    if request.method != "POST":
+        return _json_rendiciones({"message": "Método no permitido."}, 405)
+    motivo = request.POST.get("motivo", "").strip()
+    with transaction.atomic():
+        mov = CartolaMovimiento.objects.select_for_update().filter(pk=pk, usuario=request.user).first()
+        if not mov:
+            return _json_rendiciones({"message": "Abono no encontrado."}, 404)
+        if not mov.tipo_id or mov.tipo.categoria != "abono" or mov.status != "pendiente_abono_usuario":
+            return _json_rendiciones({"message": "Este abono ya no está pendiente de tu aprobación."}, 409)
+        mov.status = "aprobado_abono_usuario" if aprobar else "rechazado_abono_usuario"
+        mov.motivo_rechazo = "" if aprobar else motivo
+        mov.save(update_fields=["status", "motivo_rechazo"])
+    mensaje = "Abono aprobado correctamente." if aprobar else "Abono rechazado y enviado a Finanzas para revisión."
+    return _json_rendiciones({"ok": True, "message": mensaje})
+
+
 @login_required
 def mis_rendiciones(request):
     from datetime import datetime
@@ -7897,6 +8195,11 @@ def mis_rendiciones(request):
     from flota.models import VehicleService
 
     user = request.user
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
+    if movil and request.method == "GET" and request.GET.get("formulario") == "1":
+        return _formulario_rendicion_movil(MovimientoUsuarioForm(user=user), request.path)
 
     def _calcular_resumen_saldos(movimientos_qs):
         """
@@ -8325,6 +8628,8 @@ def mis_rendiciones(request):
         Renderiza nuevamente la pantalla cuando el formulario tiene
         un error, manteniendo tabla, paginación y resumen de saldos.
         """
+        if movil:
+            return _formulario_rendicion_movil(form_obj, request.path)
         movimientos_error = (
             CartolaMovimiento.objects.filter(
                 usuario=user,
@@ -8445,6 +8750,8 @@ def mis_rendiciones(request):
                 )
 
             if is_duplicate:
+                if movil:
+                    return _json_rendiciones({"message": "Esta rendición ya fue registrada."}, 409)
                 messages.warning(
                     request,
                     "Esta rendición ya fue registrada hace unos "
@@ -8655,6 +8962,8 @@ def mis_rendiciones(request):
                         request_user=request.user,
                     )
 
+                if movil:
+                    return _json_rendiciones({"ok": True, "message": "Rendición registrada correctamente."}, 201)
                 messages.success(
                     request,
                     "Rendición registrada correctamente.",
@@ -8688,6 +8997,8 @@ def mis_rendiciones(request):
 
                 return _render_con_error(form)
 
+        elif movil:
+            return _formulario_rendicion_movil(form, request.path)
     else:
         # Pasar user en GET para filtrar vehículos asignados.
         form = MovimientoUsuarioForm(user=request.user)
@@ -8741,6 +9052,11 @@ def mis_rendiciones(request):
         .order_by("-fecha")
     )
 
+    if movil:
+        movimientos = movimientos.select_related(
+            "aprobado_por_supervisor", "aprobado_por_pm", "aprobado_por_finanzas",
+        )
+
     paginator = Paginator(
         movimientos,
         per_page,
@@ -8751,6 +9067,14 @@ def mis_rendiciones(request):
     pagina = paginator.get_page(page_number)
 
     resumen_saldos = _calcular_resumen_saldos(movimientos)
+    if movil:
+        return _json_rendiciones({
+            "api": "gz-mobile-claims-v1", "resumen": resumen_saldos,
+            "pagina": pagina.number, "paginas": paginator.num_pages,
+            "movimientos": [_movimiento_rendicion_movil(mov) for mov in pagina],
+            "formulario": request.path + "?formulario=1",
+            "exportar": reverse("operaciones:exportar_mis_rendiciones"),
+        })
 
     return render(
         request,
@@ -8766,6 +9090,8 @@ def mis_rendiciones(request):
 
 @login_required
 def aprobar_abono(request, pk):
+    if _mobile_assignment_request(request):
+        return _resolver_abono_movil(request, pk, aprobar=True)
     mov = get_object_or_404(CartolaMovimiento, pk=pk, usuario=request.user)
     if mov.tipo.categoria == "abono" and mov.status == "pendiente_abono_usuario":
         mov.status = "aprobado_abono_usuario"
@@ -8776,6 +9102,8 @@ def aprobar_abono(request, pk):
 
 @login_required
 def rechazar_abono(request, pk):
+    if _mobile_assignment_request(request):
+        return _resolver_abono_movil(request, pk, aprobar=False)
     mov = get_object_or_404(CartolaMovimiento, pk=pk, usuario=request.user)
     if request.method == "POST":
         motivo = request.POST.get("motivo", "")
@@ -8790,7 +9118,13 @@ def rechazar_abono(request, pk):
 def editar_rendicion(request, pk):
     from datetime import datetime
 
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
+
     rendicion = get_object_or_404(CartolaMovimiento, pk=pk, usuario=request.user)
+    if movil and not _rendicion_editable(rendicion):
+        return _json_rendiciones({"message": "Esta rendición ya no se puede editar."}, 409)
 
     # ✅ No permitir edición si ya fue aprobada
     if rendicion.status in ['aprobado_abono_usuario', 'aprobado_supervisor', 'aprobado_finanzas', 'aprobado']:
@@ -8945,7 +9279,7 @@ def editar_rendicion(request, pk):
                     )
                     if not ok_km:
                         form.add_error('kilometraje', msg_km)
-                        return render(
+                        return _render_editar_rendicion(
                             request,
                             'operaciones/editar_rendicion.html',
                             {'form': form, 'rendicion': rendicion}
@@ -8972,7 +9306,7 @@ def editar_rendicion(request, pk):
                 else:
                     form.add_error("fecha_transaccion", msg_no_futuro)
 
-                return render(
+                return _render_editar_rendicion(
                     request,
                     'operaciones/editar_rendicion.html',
                     {'form': form, 'rendicion': rendicion}
@@ -9000,7 +9334,7 @@ def editar_rendicion(request, pk):
                     form.add_error("kilometraje_servicio_flota", "Ingresa el kilometraje del servicio.")
 
                 if form.errors:
-                    return render(
+                    return _render_editar_rendicion(
                         request,
                         'operaciones/editar_rendicion.html',
                         {'form': form, 'rendicion': rendicion}
@@ -9045,7 +9379,7 @@ def editar_rendicion(request, pk):
                             f"{msg_flota_km} Edita el registro anterior o modifica la hora del servicio."
                         )
 
-                    return render(
+                    return _render_editar_rendicion(
                         request,
                         'operaciones/editar_rendicion.html',
                         {'form': form, 'rendicion': rendicion}
@@ -9150,6 +9484,8 @@ def editar_rendicion(request, pk):
                     # ✅ Mantener tu lógica existente de km pendiente
                     _registrar_km_en_flota_pendiente(obj, request_user=request.user)
 
+                if movil:
+                    return _json_rendiciones({"ok": True, "message": "Rendición actualizada correctamente."})
                 messages.success(request, "Rendición actualizada correctamente.")
                 return redirect('operaciones:mis_rendiciones')
 
@@ -9171,7 +9507,7 @@ def editar_rendicion(request, pk):
         # ✅ IMPORTANTE: pasar user al form
         form = MovimientoUsuarioForm(instance=rendicion, user=request.user)
 
-    return render(request, 'operaciones/editar_rendicion.html', {
+    return _render_editar_rendicion(request, 'operaciones/editar_rendicion.html', {
         'form': form,
         'rendicion': rendicion,
     })
@@ -9179,12 +9515,20 @@ def editar_rendicion(request, pk):
 @login_required
 def eliminar_rendicion(request, pk):
     from django.db import transaction
+
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
+    if movil and request.method != "POST":
+        return _json_rendiciones({"message": "Método no permitido."}, 405)
     from django.db.models import Max
     from django.utils import timezone
 
     from flota.models import VehicleOdometerEvent, VehicleService
 
     rendicion = get_object_or_404(CartolaMovimiento, pk=pk, usuario=request.user)
+    if movil and not _rendicion_editable(rendicion):
+        return _json_rendiciones({"message": "Esta rendición ya no se puede eliminar."}, 409)
 
     if rendicion.status in ['aprobado_abono_usuario', 'aprobado_finanzas']:
         messages.error(request, "No puedes eliminar una rendición ya aprobada.")
@@ -9280,10 +9624,14 @@ def eliminar_rendicion(request, pk):
                 if vehiculo_id:
                     _recalcular_km_y_ultimo_movimiento(vehiculo_id)
 
+            if movil:
+                return _json_rendiciones({"ok": True, "message": "Rendición eliminada correctamente."})
             messages.success(request, "Rendición eliminada correctamente.")
             return redirect('operaciones:mis_rendiciones')
 
         except Exception as e:
+            if movil:
+                return _json_rendiciones({"message": "No se pudo eliminar la rendición. Inténtalo nuevamente."}, 500)
             messages.error(request, f"No se pudo eliminar la rendición correctamente: {e}")
             return redirect('operaciones:mis_rendiciones')
 
@@ -9755,6 +10103,10 @@ def rechazar_rendicion(request, pk):
 @csrf_exempt
 def validar_rut_ajax(request):
     """Valida el RUT desde AJAX y devuelve estado."""
+    if _mobile_assignment_request(request) and not (
+        request.user.is_authenticated and _mobile_assignment_allowed(request)
+    ):
+        return _sesion_rendiciones_inactiva()
     rut = request.POST.get("rut", "")
     if not validar_rut_chileno(rut):
         return JsonResponse({"ok": False, "error": "El RUT ingresado no es válido."})
@@ -9857,6 +10209,9 @@ def exportar_mis_rendiciones(request):
       considerar también las rendiciones que siguen en revisión.
     - Las rendiciones rechazadas no descuentan ningún saldo.
     """
+
+    if _mobile_assignment_request(request) and not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
 
     user = request.user
 
@@ -11083,6 +11438,10 @@ def validar_km_servicio_flota_ajax(request):
     from facturacion.models import CartolaMovimiento
     from flota.models import Vehicle
 
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        return _sesion_rendiciones_inactiva()
+
     vehicle_id = request.GET.get("vehiculo_id")
     fecha_txt = (request.GET.get("fecha") or "").strip()   # viene de fecha_transaccion
     hora_txt = (request.GET.get("hora") or "").strip()
@@ -11094,8 +11453,13 @@ def validar_km_servicio_flota_ajax(request):
     # Validar vehículo existente
     try:
         vehicle = Vehicle.objects.get(pk=vehicle_id)
-    except Vehicle.DoesNotExist:
+    except (Vehicle.DoesNotExist, ValueError):
         return JsonResponse({"ok": False, "msg": "Vehículo inválido."}, status=400)
+
+    if movil and not request.user.is_superuser and not vehicle.assignments.filter(
+        user=request.user, active=True,
+    ).exists():
+        return _json_rendiciones({"message": "El vehículo no está asignado a tu usuario."}, 403)
 
     # Parse fecha
     fecha_servicio = None
@@ -11165,11 +11529,11 @@ def validar_km_servicio_flota_ajax(request):
         mov_conflicto = (
             CartolaMovimiento.objects
             .filter(servicio_flota_id=servicio_conflicto.id)
-            .only("id")
+            .only("id", "usuario_id")
             .first()
         )
 
-        if mov_conflicto:
+        if mov_conflicto and (not movil or mov_conflicto.usuario_id == request.user.pk):
             if "ultimo" not in resp:
                 resp["ultimo"] = {}
             resp["ultimo"]["mov_id"] = mov_conflicto.id

@@ -275,3 +275,20 @@ class TrustedDevice(models.Model):
 
     def __str__(self) -> str:
         return f"TrustedDevice({self.user.username}, {self.ip_address})"
+
+
+class DispositivoPush(models.Model):
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    token = models.CharField(max_length=150, unique=True)
+    sesion = models.CharField(max_length=64, db_index=True)
+    plataforma = models.CharField(max_length=7)
+    vence = models.DateTimeField()
+
+
+class AvisoPush(models.Model):
+    dispositivo = models.ForeignKey(DispositivoPush, on_delete=models.CASCADE)
+    tipo = models.CharField(max_length=16)
+    referencia = models.PositiveBigIntegerField()
+    proximo_intento = models.DateTimeField(db_index=True)
+    intentos = models.PositiveSmallIntegerField(default=0)
+    ticket = models.CharField(max_length=128, blank=True)

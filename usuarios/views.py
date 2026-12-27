@@ -339,12 +339,20 @@ def ratelimit(key_prefix: str, limit: int, window_sec: int):
     """
     def deco(view):
         def _wrapped(request, *args, **kwargs):
+            mobile_login = key_prefix == "login" and request.headers.get("Accept") == "application/vnd.gz-services.mobile-login+json"
+            if mobile_login and (
+                request.method != "POST" or request.POST.get("action") in {"select", "logout"}
+            ):
+                return view(request, *args, **kwargs)
             ip = _client_ip(request)
             key = f"rl:{key_prefix}:{ip}"
             hits = cache.get(key, 0)
             if hits >= limit:
                 logger.warning(
                     "RATE_LIMIT key=%s ip=%s hits=%s", key, ip, hits)
+                if mobile_login:
+                    from django.http import JsonResponse
+                    return JsonResponse({"api": "gz-mobile-login-v2", "code": "rate_limited"}, status=429)
                 # Responder igual que flujo normal para no dar pistas
                 messages.error(
                     request, "Demasiadas solicitudes. Intenta más tarde.")
@@ -495,6 +503,116 @@ Si no solicitaste este correo, simplemente ignóralo.
     return render(request, 'usuarios/recuperar_contraseña.html')
 
 
+def _mobile_login(request):
+    from django.http import JsonResponse
+    from django.middleware.csrf import get_token
+    from django.utils.crypto import constant_time_compare
+
+    pending_key = "mobile_login_pending"
+    verified_key = "mobile_login_verified"
+
+    def response(status=200, **data):
+        return JsonResponse({"api": "gz-mobile-login-v2", **data}, status=status)
+
+    def modes(user):
+        if not user.is_authenticated or not user.is_active:
+            return []
+        can_user, can_admin = _portal_access(user)
+        return [mode for mode, allowed in (("user", can_user), ("admin", can_admin)) if allowed]
+
+    def state():
+        user = request.user
+        options = modes(user) if request.session.get(verified_key) == user.pk else []
+        mode = request.session.get("mobile_access_mode")
+        return response(
+            csrfToken=get_token(request),
+            username=user.get_username() if options else None,
+            modes=options,
+            mode=mode if mode in options else None,
+        )
+
+    def complete(user, backend=None, remember=False):
+        login(request, user, backend=backend)
+        request.user = user
+        request.session[verified_key] = user.pk
+        options = modes(user)
+        if len(options) == 1:
+            request.session["ui_mode"] = options[0]
+            request.session["mobile_access_mode"] = options[0]
+        else:
+            request.session.pop("ui_mode", None)
+            request.session.pop("mobile_access_mode", None)
+        result = state()
+        if remember:
+            device = _create_trusted_device(request, user)
+            result.set_cookie(
+                TRUSTED_DEVICE_COOKIE_NAME, device.token,
+                max_age=TRUSTED_DEVICE_DAYS * 24 * 60 * 60,
+                secure=request.is_secure(), httponly=True, samesite="Lax", path="/",
+            )
+        return result
+
+    if request.method != "POST":
+        return state()
+
+    action = request.POST.get("action")
+    if action == "logout":
+        logout(request)
+        return state()
+
+    if action == "select":
+        options = modes(request.user) if request.session.get(verified_key) == request.user.pk else []
+        mode = request.POST.get("mode")
+        if mode not in options:
+            return response(403, code="portal_access_required")
+        request.session["ui_mode"] = mode
+        request.session["mobile_access_mode"] = mode
+        return state()
+
+    if action == "verify":
+        pending = request.session.get(pending_key)
+        if not pending or time.time() >= pending["expires"]:
+            request.session.pop(pending_key, None)
+            return response(409, code="challenge_expired")
+        user = get_user_model().objects.filter(pk=pending["user"]).first()
+        if not user or not modes(user) or not constant_time_compare(
+            pending["auth_hash"], user.get_session_auth_hash()
+        ):
+            request.session.pop(pending_key, None)
+            return response(409, code="challenge_expired")
+        if not _verify_totp_code(user, request.POST.get("code", "")):
+            pending["attempts"] += 1
+            if pending["attempts"] >= 5:
+                request.session.pop(pending_key, None)
+                return response(409, code="challenge_expired")
+            request.session[pending_key] = pending
+            return response(401, code="invalid_code")
+        request.session.pop(pending_key, None)
+        return complete(user, pending["backend"], request.POST.get("remember") == "1")
+
+    request.session.pop(pending_key, None)
+    form = AuthenticationForm(request, data=request.POST)
+    if not form.is_valid():
+        return response(401, code="invalid_credentials")
+
+    user = form.get_user()
+    if not modes(user):
+        return response(403, code="portal_access_required")
+    if _user_requires_2fa(user) and not _has_valid_trusted_device(request, user):
+        logout(request)
+        request.session.cycle_key()
+        request.session[pending_key] = {
+            "user": user.pk,
+            "backend": user.backend,
+            "auth_hash": user.get_session_auth_hash(),
+            "expires": time.time() + 300,
+            "attempts": 0,
+        }
+        return response(202, code="two_factor_required")
+
+    return complete(user)
+
+
 @never_cache
 @csrf_protect
 @sensitive_post_parameters('password')
@@ -510,6 +628,9 @@ def login_unificado(request):
          - Si tiene dispositivo confiable válido → login normal.
          - Si no → guarda user_id y backend en sesión y redirige a two_factor_verify.
     """
+    if request.headers.get("Accept") == "application/vnd.gz-services.mobile-login+json":
+        return _mobile_login(request)
+
     if request.user.is_authenticated:
         # Usuario ya logueado: lo mandamos a donde corresponda
         return _redirect_after_login(request, request.user)
@@ -580,14 +701,8 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 
 
-@login_required
-def seleccionar_rol(request):
-    u = request.user
-
-    # --- Define qué es "admin" en tu sistema ---
-    # OJO: en tu modelo, "admin_general" es el rol 'admin'
-    # y además hay roles administrativos como pm/supervisor/rrhh/etc.
-    ADMIN_ROLE_NAMES = {
+def _portal_access(u):
+    admin_role_names = {
         "admin", "pm", "supervisor", "rrhh", "prevencion",
         "logistica", "subcontrato", "facturacion", "flota", "bodeguero"
     }
@@ -597,8 +712,15 @@ def seleccionar_rol(request):
 
     # ✅ Perfil admin: si tiene cualquiera de los roles admin (o superuser)
     can_admin = bool(
-        u.is_superuser or u.roles.filter(nombre__in=ADMIN_ROLE_NAMES).exists()
+        u.is_superuser or u.roles.filter(nombre__in=admin_role_names).exists()
     )
+
+    return can_user, can_admin
+
+
+@login_required
+def seleccionar_rol(request):
+    can_user, can_admin = _portal_access(request.user)
 
     # ------------------------------------------------------------------
     # ✅ REGLA NUEVA: si NO tiene ambos perfiles, NO preguntamos.

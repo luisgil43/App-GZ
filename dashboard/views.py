@@ -35,6 +35,16 @@ def inicio(request):
     consistencia con la pantalla de actividades asignadas.
     """
 
+    mobile = request.headers.get("Accept") == "application/vnd.gz-services.mobile-dashboard+json"
+    if mobile:
+        from django.http import JsonResponse
+        if (
+            request.session.get("mobile_login_verified") != request.user.pk
+            or request.session.get("mobile_access_mode") != "user"
+            or not (request.user.es_usuario or request.user.tiene_rol("coordinador"))
+        ):
+            return JsonResponse({"code": "portal_access_required"}, status=403)
+
     # ========================================================
     # NOTIFICACIONES
     # ========================================================
@@ -116,6 +126,18 @@ def inicio(request):
     sitios_aprobados = servicios_del_tecnico.filter(
         estado="aprobado_supervisor",
     ).count()
+
+    if mobile:
+        result = JsonResponse({
+            "api": "gz-mobile-dashboard-v1",
+            "nombre": request.user.get_full_name() or request.user.get_username(),
+            "mes": mes_actual_texto,
+            "enProceso": sitios_en_proceso,
+            "enRevision": sitios_en_revision,
+            "aprobados": sitios_aprobados,
+        })
+        result["Cache-Control"] = "private, no-store"
+        return result
 
     # ========================================================
     # CONTEXTO
@@ -232,7 +254,29 @@ def produccion_tecnico(request):
 
 @login_required
 def registrar_firma_usuario(request):
+    from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
     user = request.user
+    if _mobile_assignment_request(request):
+        import json
+
+        from django.contrib.auth import get_user_model
+        from django.db import connection, transaction
+        from django.db.models import F
+        from logistica.views_herramientas_user import _registrar_firma_movil
+        from rrhh.mobile import responder
+
+        if not _mobile_assignment_allowed(request):
+            return responder({"message": "Tu sesión de usuario no está activa."}, 403)
+        if request.method == "GET":
+            return responder({"firma": user.firma_digital.url if user.firma_digital else None})
+        if request.method == "POST":
+            with transaction.atomic():
+                if connection.vendor == "sqlite":
+                    get_user_model().objects.filter(pk=user.pk).update(firma_digital=F("firma_digital"))
+                resultado = _registrar_firma_movil(request)
+                return responder(json.loads(resultado.content), resultado.status_code)
+        return responder({"message": "Método no permitido."}, 405)
 
     if user.firma_digital:
         return render(request, 'liquidaciones/firmar.html', {

@@ -280,6 +280,12 @@ def preparar_pagos_coordinacion(coordinador):
 @login_required
 @require_http_methods(["GET"])
 def mi_produccion(request):
+    from .views_produccion import _contexto_produccion_movil, _json_produccion
+
+    movil, autorizado = _contexto_produccion_movil(request)
+    if movil and (not autorizado or not request.user.tiene_rol_coordinador):
+        return _json_produccion({"message": "No tienes acceso a Mi producción de coordinación."}, 403)
+
     destino = reverse("operaciones:produccion_tecnico")
     if not request.user.tiene_rol_coordinador:
         return redirect(destino)
@@ -293,6 +299,32 @@ def mi_produccion(request):
         grupo["lineas"].append(linea)
         if linea.estado in (Estado.APROBADA, Estado.ACEPTADA):
             grupo["neto"] += linea.neto or 0
+
+    if movil:
+        resultado = []
+        for grupo in grupos.values():
+            filas = []
+            for linea in grupo["lineas"]:
+                actividad = linea.tarifa.actividad if linea.tarifa_id else linea.servicio.actividad
+                proyecto = actividad.proyecto if actividad else linea.servicio.proyecto
+                if linea.pago and linea.pago.status == "paid":
+                    estado = "Pagada"
+                elif not linea.tarifa_id:
+                    estado = "Pendiente de tarifa"
+                elif linea.estado == Estado.PENDIENTE and linea.servicio.estado not in ESTADOS_SERVICIO_APROBADO:
+                    estado = "Esperando aprobación técnica"
+                else:
+                    estado = linea.get_estado_display()
+                filas.append({
+                    "id": linea.pk, "du": linea.servicio.du, "idClaro": linea.servicio.id_claro,
+                    "proyecto": proyecto.nombre if proyecto else "",
+                    "actividad": actividad.nombre if actividad else "", "mes": linea.mes,
+                    "tarifa": linea.valor if linea.tarifa_id else None, "descuento": linea.descuento,
+                    "neto": linea.neto if linea.tarifa_id else None,
+                    "estado": estado, "codigoEstado": linea.estado, "motivo": linea.motivo,
+                })
+            resultado.append({"mes": grupo["mes"], "neto": grupo["neto"], "filas": filas})
+        return _json_produccion({"api": "gz-mobile-coordination-v1", "grupos": resultado})
 
     return render(request, "operaciones/produccion_tecnico.html", {
         "vista_coordinacion": True,

@@ -1,15 +1,23 @@
 from __future__ import annotations
 
-from typing import List
+import json
+from functools import wraps
+from io import BytesIO
+
+from PIL import Image, ImageDraw
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Q
-from django.http import Http404, HttpResponseForbidden
+from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
 from usuarios.decoradores import rol_requerido
 
@@ -21,8 +29,90 @@ def _must_user(request):
     return bool(getattr(request.user, "es_usuario", False))
 
 
+def _respuesta_movil(datos, status=200):
+    respuesta = JsonResponse(datos, status=status)
+    add_never_cache_headers(respuesta)
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta
+
+
+def _logistica_movil(view):
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
+        request.logistica_movil = _mobile_assignment_request(request)
+        if not request.logistica_movil:
+            return view(request, *args, **kwargs)
+        if not _must_user(request) or not _mobile_assignment_allowed(request):
+            return _respuesta_movil({"message": "Tu sesión de usuario no está activa."}, 403)
+        try:
+            if request.method == "POST":
+                with transaction.atomic():
+                    return view(request, *args, **kwargs)
+            return view(request, *args, **kwargs)
+        except Http404:
+            return _respuesta_movil({"message": "La asignación ya no está disponible."}, 404)
+
+    return wrapper
+
+
+def _fecha_movil(fecha):
+    return timezone.localtime(fecha).strftime("%d/%m/%Y %H:%M") if fecha else None
+
+
+def _nombre_movil(usuario):
+    return (usuario.get_full_name() or usuario.username) if usuario else None
+
+
+def _herramienta_movil(a):
+    h = a.herramienta
+    ultimo = a.last_inv.estado if a.last_inv else None
+    return {
+        "id": a.pk, "nombre": h.nombre, "descripcion": h.descripcion,
+        "serial": h.serial, "cantidad": a.cantidad_entregada, "valor": h.valor_comercial,
+        "fecha": _fecha_movil(a.asignado_at), "asignadoPor": _nombre_movil(a.asignado_por),
+        "estado": a.estado, "estadoTexto": a.get_estado_display(),
+        "comentario": a.comentario_rechazo, "inventario": ultimo,
+        "solicitado": h.inventory_required,
+        "puedeSubir": a.estado == "aceptada" and h.inventory_required and ultimo in (None, "rechazado"),
+    }
+
+
+def _registrar_firma_movil(request):
+    usuario = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+    if usuario.firma_digital:
+        return _respuesta_movil({"message": "Tu firma digital ya está registrada."})
+    try:
+        trazos = json.loads(request.POST["firma"])
+        if not isinstance(trazos, list) or not 1 <= len(trazos) <= 100:
+            raise ValueError
+        imagen = Image.new("RGBA", (800, 400), (255, 255, 255, 0))
+        dibujo = ImageDraw.Draw(imagen)
+        total = 0
+        for trazo in trazos:
+            if not isinstance(trazo, list) or len(trazo) < 2:
+                raise ValueError
+            total += len(trazo)
+            if total > 2500:
+                raise ValueError
+            puntos = []
+            for x, y in trazo:
+                if not (0 <= x <= 1 and 0 <= y <= 1):
+                    raise ValueError
+                puntos.append((round(x * 799), round(y * 399)))
+            dibujo.line(puntos, fill=(15, 23, 42, 255), width=5, joint="curve")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return _respuesta_movil({"message": "Dibuja una firma válida e inténtalo de nuevo."}, 400)
+    archivo = BytesIO()
+    imagen.save(archivo, format="PNG")
+    usuario.firma_digital.save(f"usuario_{usuario.pk}_firma.png", ContentFile(archivo.getvalue()))
+    return _respuesta_movil({"message": "Firma digital registrada."})
+
+
 @login_required
 @rol_requerido("usuario")
+@_logistica_movil
 def mis_herramientas(request):
     """
     Usuario ve SOLO sus asignaciones ACTIVAS.
@@ -84,6 +174,15 @@ def mis_herramientas(request):
 
     pendientes = [a for a in pagina.object_list if a.estado == "pendiente"]
 
+    if request.logistica_movil:
+        return _respuesta_movil({
+            "api": "gz-mobile-tools-v1",
+            "filas": [_herramienta_movil(a) for a in pagina.object_list],
+            "pagina": pagina.number, "paginas": paginator.num_pages, "total": paginator.count,
+            "estados": HerramientaAsignacion.ESTADO_CHOICES,
+            "firma": request.user.firma_digital.url if request.user.firma_digital else None,
+        })
+
     return render(request, "logistica/user_mis_herramientas.html", {
         "pagina": pagina,
         "pendientes": pendientes,
@@ -95,6 +194,7 @@ def mis_herramientas(request):
 
 @login_required
 @rol_requerido("usuario")
+@_logistica_movil
 def aceptar_herramientas(request):
     """
     Aceptación masiva o individual:
@@ -108,13 +208,19 @@ def aceptar_herramientas(request):
     if not _must_user(request):
         return HttpResponseForbidden("No tienes permiso.")
 
+    if request.logistica_movil and "firma" in request.POST:
+        return _registrar_firma_movil(request)
     if not getattr(request.user, "firma_digital", None):
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "Debes registrar tu firma digital para aceptar herramientas."}, 409)
         next_url = (request.POST.get("next") or reverse("logistica:mis_herramientas")).strip()
         messages.error(request, "Debes registrar tu firma digital para aceptar herramientas.")
         return redirect(f"{reverse('dashboard:registrar_firma_usuario')}?next={next_url}")
 
     ids = request.POST.getlist("asignaciones")
     if not ids:
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "Selecciona al menos una herramienta."}, 400)
         messages.warning(request, "Selecciona al menos una herramienta.")
         return redirect("logistica:mis_herramientas")
 
@@ -123,6 +229,9 @@ def aceptar_herramientas(request):
         .select_related("herramienta")
         .filter(pk__in=ids, asignado_a=request.user, active=True)
     )
+
+    if request.logistica_movil:
+        qs = qs.filter(cantidad_entregada__gt=0).select_for_update().order_by("pk")
 
     updated = 0
     now = timezone.now()
@@ -143,6 +252,11 @@ def aceptar_herramientas(request):
 
         updated += 1
 
+    if request.logistica_movil:
+        if not updated:
+            return _respuesta_movil({"message": "Las herramientas seleccionadas ya no están pendientes."}, 409)
+        return _respuesta_movil({"message": f"Aceptaste {updated} herramienta(s) con tu firma digital."})
+
     if updated:
         messages.success(request, f"✅ Aceptaste {updated} herramienta(s). Queda registro con tu firma digital.")
     else:
@@ -153,6 +267,7 @@ def aceptar_herramientas(request):
 
 @login_required
 @rol_requerido("usuario")
+@_logistica_movil
 def rechazar_herramienta(request, asignacion_id: int):
     """
     Rechazo individual:
@@ -162,8 +277,13 @@ def rechazar_herramienta(request, asignacion_id: int):
     if not _must_user(request):
         return HttpResponseForbidden("No tienes permiso.")
 
+    asignaciones = HerramientaAsignacion.objects.select_related("herramienta")
+    if request.logistica_movil:
+        asignaciones = asignaciones.filter(cantidad_entregada__gt=0)
+        if request.method == "POST":
+            asignaciones = asignaciones.select_for_update()
     a = get_object_or_404(
-        HerramientaAsignacion.objects.select_related("herramienta"),
+        asignaciones,
         pk=asignacion_id,
         asignado_a=request.user,
         active=True,
@@ -174,8 +294,13 @@ def rechazar_herramienta(request, asignacion_id: int):
 
     form = RejectAssignmentForm(request.POST)
     if not form.is_valid():
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "Debes escribir un comentario para rechazar."}, 400)
         messages.error(request, "Debes escribir un comentario para rechazar.")
         return redirect("logistica:mis_herramientas")
+
+    if request.logistica_movil and a.estado != "pendiente":
+        return _respuesta_movil({"message": "Esta asignación ya no está pendiente."}, 409)
 
     if a.estado == "aceptada":
         messages.error(request, "Esta herramienta ya fue aceptada. Si hay un problema, contacta a logística.")
@@ -187,12 +312,16 @@ def rechazar_herramienta(request, asignacion_id: int):
     a.rechazado_at = now
     a.save(update_fields=["estado", "comentario_rechazo", "rechazado_at"])
 
+    if request.logistica_movil:
+        return _respuesta_movil({"message": "Herramienta rechazada."})
+
     messages.warning(request, "❌ Herramienta rechazada. Se notificará a logística (si aplica).")
     return redirect("logistica:mis_herramientas")
 
 
 @login_required
 @rol_requerido("usuario")
+@_logistica_movil
 def subir_inventario(request, asignacion_id: int):
     """
     Usuario sube foto de inventario.
@@ -203,21 +332,33 @@ def subir_inventario(request, asignacion_id: int):
     if not _must_user(request):
         return HttpResponseForbidden("No tienes permiso.")
 
+    asignaciones = HerramientaAsignacion.objects.select_related("herramienta")
+    if request.logistica_movil:
+        asignaciones = asignaciones.filter(cantidad_entregada__gt=0)
+        if request.method == "POST":
+            asignaciones = asignaciones.select_for_update()
     a = get_object_or_404(
-        HerramientaAsignacion.objects.select_related("herramienta"),
+        asignaciones,
         pk=asignacion_id,
         asignado_a=request.user,
         active=True,
     )
     h = a.herramienta
 
+    if request.logistica_movil and (request.method != "POST" or a.estado != "aceptada"):
+        return _respuesta_movil({"message": "La asignación debe estar aceptada para enviar un inventario."}, 409)
+
     if not h.inventory_required:
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "Esta herramienta no tiene inventario solicitado."}, 409)
         messages.info(request, "Esta herramienta no tiene inventario solicitado.")
         return redirect("logistica:mis_herramientas")
 
     # 🚫 si ya hay un inventario pendiente para esta asignación, no dejar subir otro
     already_pending = HerramientaInventario.objects.filter(asignacion=a, estado="pendiente").exists()
     if already_pending:
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "Ya enviaste un inventario y está pendiente de revisión."}, 409)
         messages.info(request, "Ya enviaste un inventario y está pendiente de revisión.")
         return redirect("logistica:mis_herramientas")
 
@@ -234,8 +375,14 @@ def subir_inventario(request, asignacion_id: int):
             h.inventory_required = False
             h.save(update_fields=["inventory_required", "updated_at"])
 
+            if request.logistica_movil:
+                return _respuesta_movil({"message": "Inventario enviado. Queda pendiente de revisión."})
+
             messages.success(request, "📸 Inventario enviado. Queda pendiente de revisión.")
             return redirect("logistica:mis_herramientas")
+
+        if request.logistica_movil:
+            return _respuesta_movil({"message": "No se pudo subir la foto. Revisa el archivo."}, 400)
 
         messages.error(request, "No se pudo subir la foto. Revisa el archivo.")
     else:
@@ -250,6 +397,7 @@ def subir_inventario(request, asignacion_id: int):
 
 @login_required
 @rol_requerido("usuario")
+@_logistica_movil
 def historial_inventario(request, asignacion_id: int):
     """
     Usuario ve historial de inventarios SOLO de su asignación.
@@ -257,8 +405,13 @@ def historial_inventario(request, asignacion_id: int):
     if not _must_user(request):
         return HttpResponseForbidden("No tienes permiso.")
 
+    asignaciones = HerramientaAsignacion.objects.select_related("herramienta")
+    if request.logistica_movil:
+        asignaciones = asignaciones.filter(cantidad_entregada__gt=0)
+        if request.method == "POST":
+            asignaciones = asignaciones.select_for_update()
     a = get_object_or_404(
-        HerramientaAsignacion.objects.select_related("herramienta"),
+        asignaciones,
         pk=asignacion_id,
         asignado_a=request.user,
         active=True,
@@ -270,6 +423,15 @@ def historial_inventario(request, asignacion_id: int):
         .select_related("revisado_por")
         .order_by("-created_at")
     )
+
+    if request.logistica_movil:
+        return _respuesta_movil({"inventarios": [{
+            "id": inv.pk, "fecha": _fecha_movil(inv.created_at),
+            "estado": inv.estado, "estadoTexto": inv.get_estado_display(),
+            "revisadoPor": _nombre_movil(inv.revisado_por),
+            "revisado": _fecha_movil(inv.revisado_at),
+            "motivo": inv.motivo_rechazo, "foto": inv.foto.url if inv.foto else None,
+        } for inv in invs]})
 
     return render(request, "logistica/user_inventario_historial.html", {
         "asignacion": a,

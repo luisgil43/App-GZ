@@ -6,12 +6,14 @@ from django.views.generic import TemplateView
 from usuarios.views_switch_mode import switch_mode
 
 from . import views
+from .push import registrar_dispositivo
 # from .views import UsuarioLoginView, AdminLoginView
 from .views import no_autorizado_view
 
 app_name = 'usuarios'
 
 urlpatterns = [
+    path("notificaciones/dispositivo/", registrar_dispositivo, name="registrar_dispositivo_push"),
 
     path('no-autorizado/', no_autorizado_view, name='no_autorizado'),
     path('firma-representante/subir/', views.subir_firma_representante,

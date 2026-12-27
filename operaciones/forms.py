@@ -224,6 +224,21 @@ class ServicioCotizadoForm(forms.ModelForm):
             and self.instance.modalidad_pago_tecnicos is None
         )
 
+        if actividad and actividad.es_correctivo and not (
+            self.instance.pk
+            and (
+                self.instance.trabajadores_asignados.exists()
+                or self.instance.montos_tecnicos.exists()
+            )
+        ):
+            modalidad = cleaned["modalidad_pago_tecnicos"] = "mmoo_cotizacion"
+            if "monto_mmoo" not in self.errors and (monto_mmoo is None or monto_mmoo <= 0):
+                self.add_error(
+                    "monto_mmoo",
+                    "Ingresa una MMOO de cotización mayor que cero para el correctivo.",
+                )
+                return cleaned
+
         if es_historico and not modalidad:
             return cleaned
 

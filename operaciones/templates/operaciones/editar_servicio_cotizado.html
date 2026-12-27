@@ -1644,6 +1644,7 @@ document.addEventListener("DOMContentLoaded", function () {
       // limpiar la actividad anterior.
 
       actualizarActividades(false);
+      actualizarModalidad();
 
     });
 
@@ -1675,6 +1676,11 @@ document.addEventListener("DOMContentLoaded", function () {
       return;
     }
 
+    const actividadSeleccionada = actividad?.selectedOptions[0]?.textContent;
+    const esCorrectivo = {% if solo_mes or condiciones_economicas_protegidas %}false && {% endif %}actividadSeleccionada?.split(" | ").pop().trim().toLowerCase() === "correctivo";
+    if (esCorrectivo) {
+      modalidad.value = "mmoo_cotizacion";
+    }
     const tipo = modalidad.value;
 
     if (montoMmoo) {
@@ -1684,7 +1690,10 @@ document.addEventListener("DOMContentLoaded", function () {
     paymentInfo.hidden = false;
     paymentInfo.className = "payment-info mt-4";
 
-    if (tipo === "tarifa_actividad") {
+    if (esCorrectivo) {
+      paymentInfo.classList.add("cotizacion");
+      paymentInfo.textContent = "Correctivo: ingresa la MMOO total en CLP para distribuirla entre los técnicos.";
+    } else if (tipo === "tarifa_actividad") {
 
       paymentInfo.classList.add("tarifa");
 
@@ -1718,6 +1727,7 @@ document.addEventListener("DOMContentLoaded", function () {
     modalidad.addEventListener("change", actualizarModalidad);
   }
 
+  actividad?.addEventListener("change", actualizarModalidad);
   actualizarModalidad();
 
 });

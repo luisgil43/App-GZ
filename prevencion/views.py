@@ -11,9 +11,10 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 from openpyxl import Workbook
 
 from usuarios.decoradores import rol_requerido
@@ -910,6 +911,14 @@ def mis_documentos_prevencion(request):
         * scope=ambos con apply_to_all_workers=True
     - Solo lectura.
     """
+    from operaciones.views import _mobile_assignment_allowed, _mobile_assignment_request
+
+    movil = _mobile_assignment_request(request)
+    if movil and not _mobile_assignment_allowed(request):
+        respuesta = JsonResponse({"message": "Tu sesión de usuario no está activa."}, status=403)
+        add_never_cache_headers(respuesta)
+        return respuesta
+
     today = timezone.localdate()
     worker = request.user
 
@@ -973,10 +982,36 @@ def mis_documentos_prevencion(request):
         key=lambda b: (b["type"].name or "").lower()
     )
 
-    return render(
+    if movil:
+        respuesta = JsonResponse({
+            "api": "gz-mobile-prevention-v1",
+            "grupos": [{
+                "id": bloque["type"].pk,
+                "nombre": bloque["type"].name,
+                "documentos": [{
+                    "id": doc.pk,
+                    "estado": doc.status_code,
+                    "estadoTexto": doc.status_label_ui,
+                    "creacion": doc.issue_date.strftime("%d-%m-%Y") if doc.issue_date else None,
+                    "caduca": doc.expiry_date.strftime("%d-%m-%Y")
+                    if doc.expiry_date and not doc.no_requiere_vencimiento else None,
+                    "dias": doc.remaining_days_ui,
+                    "archivo": doc.file.url if doc.file else None,
+                    "cargado": timezone.template_localtime(doc.created_at).strftime("%d-%m-%Y %H:%M")
+                    if doc.created_at else None,
+                } for doc in bloque["docs"]],
+            } for bloque in document_blocks],
+        })
+        add_never_cache_headers(respuesta)
+        patch_vary_headers(respuesta, ("Accept",))
+        return respuesta
+
+    respuesta = render(
         request,
         "prevencion/mis_documentos.html",
         {
             "document_blocks": document_blocks,
         },
     )
+    patch_vary_headers(respuesta, ("Accept",))
+    return respuesta

@@ -2554,6 +2554,66 @@ def upload_evidencias_fotos(request, pk):
 
     evidencias = _order_evidencias(a.evidencias.select_related("requisito"))
 
+    if request.headers.get("Accept") == "application/vnd.gz-services.mobile-assignment+json":
+        from django.http import JsonResponse
+        from django.urls import reverse
+        from .views import _mobile_assignment_allowed
+
+        if not _mobile_assignment_allowed(request):
+            return JsonResponse({"message": "Tu sesión de usuario no está activa."}, status=403)
+        def entregable_movil(item):
+            entrega = getattr(item, "entrega", None)
+            editable = puede_adjuntar_entregables(servicio, a)
+            args = [servicio.pk, entrega.pk] if entrega else []
+            return {
+                "id": item.pk, "titulo": item.titulo, "instrucciones": item.instrucciones,
+                "formato": ", ".join(item.extensiones).upper() or (str(item.formato) if item.formato else ""),
+                "obligatorio": item.obligatorio, "entregado": bool(entrega),
+                "archivo": entrega.nombre_original if entrega else None,
+                "adjuntar": reverse("operaciones:entregar_requerimiento", args=[servicio.pk, item.pk]) if not entrega and editable else None,
+                "descargar": reverse("operaciones:abrir_entrega_tecnico", args=[*args, "descargar"]) if entrega else None,
+                "eliminar": reverse("operaciones:quitar_entrega_tecnico", args=args) if entrega and editable and entrega.adjuntado_por_id == request.user.pk else None,
+            }
+
+        result = JsonResponse({
+            "api": "gz-mobile-evidence-v1",
+            "actividad": {
+                "du": f"DU{servicio.du}", "idClaro": servicio.id_claro,
+                "idNew": servicio.id_new, "region": servicio.region,
+            },
+            "puedeFinalizar": can_finish,
+            "rutaCarga": reverse("operaciones:fotos_camera_take", args=[a.pk]),
+            "camara": reverse("operaciones:fotos_camera_take", args=[a.pk]) if puede_subir else None,
+            "galeria": bool(puede_subir and archivos_evidencias_habilitados(a, request.user)),
+            "proyectoEspecial": bool(s.proyecto_especial),
+            "requisitos": [{
+                "id": r.pk, "titulo": r.titulo, "obligatorio": r.obligatorio,
+                "completado": bool(r.uploaded) or r.completed_global, "nota": r.foto_requisito_nota,
+                "etapa": r.etapa or "", "orden": r.orden, "descripcion": r.descripcion,
+                "subidas": r.uploaded, "tomado": r.id in locked_ids,
+                "fotoId": r.foto_requisito_id,
+                "miniatura": reverse("operaciones:foto_de_requerimiento", args=[r.foto_requisito_id]) if r.foto_requisito_id else None,
+            } for r in requisitos],
+            "evidencias": [{
+                "id": e.pk, "nota": e.nota, "requisito": e.requisito_id,
+                "editarNota": reverse("operaciones:fotos_editar_nota")
+                if servicio.estado in ESTADOS_NOTA_TECNICO and e.cargada_por_id is None else None,
+                "eliminar": reverse("operaciones:fotos_borrar_evidencia", args=[e.pk])
+                if servicio.estado == "en_progreso" and a.estado == "en_proceso"
+                and e.cargada_por_id is None else None,
+                "titulo": e.requisito.titulo if e.requisito else (e.titulo_manual or "Foto extra"),
+                "imagen": e.imagen.url if e.imagen else None,
+            } for e in evidencias],
+            "faltantes": faltantes_global,
+            "pendientes": pendientes_aceptar,
+            "entregables": [
+                entregable_movil(item)
+                for item in servicio.requerimientos_entregables.select_related("formato", "entrega")
+            ],
+        })
+        result["Cache-Control"] = "private, no-store"
+        return result
+
     return render(request, "operaciones/fotos_upload.html", {
         "a": a,
         "servicio": servicio,
@@ -2653,7 +2713,11 @@ def upload_evidencias_ajax(request, pk, *, _origen_camara=None):
     req_id = int(req_id_raw) if req_id_raw else None
 
     # Proyecto especial: si NO hay req_id, exigir título
-    if s.proyecto_especial and not req_id and not titulo_manual:
+    titulo_opcional_movil = (
+        _origen_camara is _ORIGEN_CAMARA
+        and request.headers.get("Accept") == "application/vnd.gz-services.mobile-assignment+json"
+    )
+    if s.proyecto_especial and not req_id and not titulo_manual and not titulo_opcional_movil:
         return JsonResponse({"ok": False, "error": "Ingresa un Título (proyecto especial)."}, status=400)
 
     # Límite GLOBAL de extras (solo aplica cuando NO hay req_id)
@@ -2902,6 +2966,32 @@ def borrar_evidencia_foto(request, ev_id: int):
         tecnico_sesion__tecnico=request.user, cargada_por__isnull=True,
     )
     a = ev.tecnico_sesion
+    mobile = request.headers.get("Accept") == "application/vnd.gz-services.mobile-assignment+json"
+    if mobile:
+        from .views import _mobile_assignment_allowed
+        if not _mobile_assignment_allowed(request):
+            return JsonResponse({"error": "Tu sesión de usuario no está activa."}, status=403)
+        if request.method != "POST":
+            return JsonResponse({"error": "Método no permitido."}, status=405)
+
+        with transaction.atomic():
+            servicio = ServicioCotizado.objects.select_for_update().get(pk=a.sesion.servicio_id)
+            if not servicio.trabajadores_asignados.filter(pk=request.user.pk).exists():
+                return JsonResponse({"error": "No tienes permiso para eliminar esta evidencia."}, status=403)
+            a.refresh_from_db(fields=["estado"])
+            if servicio.estado != "en_progreso" or a.estado != "en_proceso":
+                return JsonResponse({"error": "Solo puedes eliminar una foto mientras tu asignación esté en ejecución."}, status=409)
+
+            ev = EvidenciaFoto.objects.select_for_update().filter(pk=ev.pk).first()
+            if ev is not None:
+                try:
+                    if ev.imagen and not EvidenciaFoto.objects.filter(imagen=ev.imagen.name).exclude(pk=ev.pk).exists():
+                        ev.imagen.delete(save=False)
+                except Exception:
+                    return JsonResponse({"error": "No se pudo eliminar la foto del almacenamiento. Intenta nuevamente."}, status=503)
+                ev.delete()
+        return JsonResponse({"ok": True})
+
     permitido = (a.estado == 'en_proceso') or (
         a.estado == 'rechazado_supervisor' and a.reintento_habilitado
     )

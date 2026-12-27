@@ -15,6 +15,8 @@ import openpyxl
 # from rrhh.utils import agregar_firma_trabajador_a_ficha
 import requests
 from django.conf import settings
+from .mobile import autorizacion_movil, contrato as contrato_movil, fecha as fecha_movil, responder
+
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
@@ -416,6 +418,7 @@ def crear_tipo_documento_laboral(request):
 
 
 @login_required
+@autorizacion_movil
 def listar_contratos_usuario(request):
     """
     Vista de documentos laborales para el propio usuario.
@@ -455,6 +458,19 @@ def listar_contratos_usuario(request):
 
     if documento_principal is None and documentos:
         documento_principal = documentos[0]
+
+    if request.rrhh_movil:
+        habilitada = settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA
+        entregas = EntregaDocumentacionLaboral.objects.filter(trabajador=usuario) if habilitada else ()
+        return responder({
+            "documentos": [contrato_movil(doc) for doc in documentos],
+            "principal": documento_principal.pk if documento_principal else None,
+            "autorizacion": habilitada,
+            "entregas": [{"id": entrega.pk, "titulo": entrega.titulo,
+                          "fecha": fecha_movil(entrega.registrada_en, "%d/%m/%Y"),
+                          "archivo": reverse("rrhh:descargar_ejemplar_laboral", args=[entrega.pk])}
+                         for entrega in entregas],
+        })
 
     return render(
         request,
@@ -900,6 +916,7 @@ def descargar_contratos_unificados(request, trabajador_id):
 
 
 @login_required
+@autorizacion_movil
 def descargar_contrato(request, contrato_id):
     from pathlib import Path
 
@@ -907,7 +924,7 @@ def descargar_contrato(request, contrato_id):
 
     # Los trabajadores solo acceden a sus propios documentos.
     # El personal administrativo mantiene el acceso existente.
-    if not request.user.is_staff:
+    if request.rrhh_movil or not request.user.is_staff:
         queryset = queryset.filter(tecnico=request.user)
 
     contrato = get_object_or_404(queryset, id=contrato_id)
@@ -2287,6 +2304,7 @@ def exportar_documentos_excel(request):
 
 @login_required(login_url='usuarios:login')
 @rol_requerido('usuario')
+@autorizacion_movil
 def mis_documentos(request):
     documentos = DocumentoTrabajador.objects.filter(trabajador=request.user)
     documentos_info = []
@@ -2299,6 +2317,14 @@ def mis_documentos(request):
             "fecha_vencimiento": doc.fecha_vencimiento,
             "estado": calcular_estado_documento(doc)
         })
+
+    if request.rrhh_movil:
+        return responder({"documentos": [{
+            "tipo": documento["tipo"], "estado": documento["estado"],
+            "emision": fecha_movil(documento["fecha_emision"], "%d/%m/%Y"),
+            "vence": fecha_movil(documento["fecha_vencimiento"], "%d/%m/%Y"),
+            "archivo": documento["archivo"].url if documento["archivo"] else None,
+        } for documento in documentos_info]})
 
     return render(request, 'rrhh/mis_documentos.html', {
         "documentos": documentos_info
