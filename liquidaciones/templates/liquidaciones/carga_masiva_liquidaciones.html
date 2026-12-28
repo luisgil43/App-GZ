@@ -85,6 +85,21 @@
             </p>
           {% endif %}
 
+          {% if protegidas %}
+            <section class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p class="font-semibold">Estas liquidaciones ya tienen firma o historial</p>
+              <ul class="mt-2 list-disc pl-5">
+                {% for item in protegidas %}
+                  <li>{{ item.usuario.get_full_name|default:item.usuario.username }} · {{ item.nombre_mes }} {{ item.año }} · {% if item.firmada %}Firmada{% else %}Con historial{% endif %}</li>
+                {% endfor %}
+              </ul>
+              <label class="mt-3 flex items-start gap-2">
+                <input type="checkbox" name="rectificar_protegidas" value="1" form="cargar-reemplazos" class="mt-1">
+                <span>Confirmo que quiero reemplazar estas liquidaciones. Los PDF nuevos quedarán pendientes de firma y los anteriores se conservarán en el historial.</span>
+              </label>
+            </section>
+          {% endif %}
+
           <div class="flex justify-end gap-3">
             <a href="{% url 'liquidaciones:carga_masiva' %}"
                class="px-4 py-2 rounded-full border text-sm text-gray-700 hover:bg-slate-100">
@@ -95,6 +110,7 @@
               <form method="post">
                 {% csrf_token %}
                 <input type="hidden" name="confirmar" value="1">
+                <input type="hidden" name="lote" value="{{ lote }}">
                 <input type="hidden" name="modo" value="solo_nuevas">
                 <button type="submit"
                         class="bg-slate-600 hover:bg-slate-700 text-white px-4 py-2 rounded-full text-sm shadow">
@@ -103,9 +119,10 @@
               </form>
             {% endif %}
 
-            <form method="post">
+            <form method="post" id="cargar-reemplazos">
               {% csrf_token %}
               <input type="hidden" name="confirmar" value="1">
+              <input type="hidden" name="lote" value="{{ lote }}">
               <input type="hidden" name="modo" value="reemplazar">
               <button type="submit"
                       class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-full text-sm shadow">
@@ -149,7 +166,13 @@
                       {{ item.usuario.get_full_name|default:item.usuario.username }}
                     </td>
                     <td class="px-2 py-1 border text-xs">
-                      {% if item.ya_existe %}
+                      {% if item.rectificada %}
+                        <span class="text-green-700">Rectificada · pendiente de firma</span>
+                      {% elif item.firmada %}
+                        <span class="text-amber-700">Ya firmada</span>
+                      {% elif item.protegida %}
+                        <span class="text-amber-700">Con historial</span>
+                      {% elif item.ya_existe %}
                         <span class="text-amber-700">Ya existía (duplicada)</span>
                       {% else %}
                         <span class="text-green-700">Nueva</span>

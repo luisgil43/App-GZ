@@ -831,19 +831,23 @@ def carga_masiva_liquidaciones(request):
     resumen = None
     asociadas = []
     no_asociadas = []
+    lote = None
 
     # --------- Paso 2: Confirmar carga real ---------
     if request.method == 'POST' and request.POST.get("confirmar") == "1":
         preview = request.session.get("carga_liq_preview")
 
-        if not preview:
+        if not preview or request.POST.get("lote") != preview.get("lote"):
             messages.error(request, "No hay una carga previa para confirmar.")
             return redirect('liquidaciones:carga_masiva')
 
         total_archivos = preview["total_archivos"]
         total_paginas = preview["total_paginas"]
         duplicados = preview.get("duplicados", 0)
-        modo = request.POST.get("modo", "reemplazar")  # "solo_nuevas" o "reemplazar"
+        modo = request.POST.get("modo")
+        if modo not in ("solo_nuevas", "reemplazar"):
+            return HttpResponseBadRequest("Selecciona un modo de carga.")
+        confirmar_rectificaciones = request.POST.get("rectificar_protegidas") == "1"
 
         asociadas_preview = preview["asociadas"]
         no_asociadas_preview = preview["no_asociadas"]
@@ -872,51 +876,17 @@ def carga_masiva_liquidaciones(request):
                 no_asociadas.append(item_error)
                 continue
 
-            anterior = Liquidacion.objects.filter(tecnico=usuario, mes=mes, año=año).first()
-            firmada_protegida = anterior is not None and _liquidacion_protegida(anterior)
-            if firmada_protegida or (ya_existe and modo == "solo_nuevas"):
-                no_asociadas.append({
-                    "archivo": item["archivo"],
-                    "pagina": item["pagina"],
-                    "rut": item["rut"],
-                    "nombre": item["nombre"],
-                    "mes": mes,
-                    "año": año,
-                    "motivo": (
-                        "Se conservó la liquidación con firma o historial. Usa Rectificar para cargar una nueva versión."
-                        if firmada_protegida
-                        else "Ya existía liquidación para este trabajador y mes/año. Se mantuvo la anterior."
-                    ),
-                })
+            try:
+                liquidacion, creada, rectificada = _guardar_liquidacion_masiva(
+                    item, usuario, request.user, modo, confirmar_rectificaciones,
+                )
+            except ValueError as exc:
+                no_asociadas.append({**item, "motivo": str(exc)})
                 continue
-
-            pdf_bytes = base64.b64decode(item["pdf_base64"])
-            filename = item["filename"]
-            content_file = ContentFile(pdf_bytes, name=filename)
-
-            liquidacion, creada = Liquidacion.objects.update_or_create(
-                tecnico=usuario,
-                mes=mes,
-                año=año,
-                defaults={
-                    "archivo_pdf_liquidacion": content_file,
-                    "pdf_firmado": None,
-                    "firmada": False,
-                    "fecha_firma": None,
-                },
-            )
-
-            nombre_mes = MESES_ESPANOL.get(int(mes), "Mes inválido")
-
-            crear_notificacion(
-                usuario=usuario,
-                mensaje=(
-                    f"Se ha cargado una nueva liquidación "
-                    f"correspondiente a {nombre_mes} de {año}."
-                ),
-                tipo="info",
-                url=reverse('liquidaciones:listar'),
-            )
+            except Exception:
+                logger.exception("No se pudo cargar la liquidación de la página %s.", item["pagina"])
+                no_asociadas.append({**item, "motivo": "No se pudo guardar esta liquidación."})
+                continue
 
             asociadas.append({
                 "archivo": item["archivo"],
@@ -929,6 +899,7 @@ def carga_masiva_liquidaciones(request):
                 "ya_existe": ya_existe,
                 "liquidacion": liquidacion,
                 "creada": creada,
+                "rectificada": rectificada,
             })
 
         # limpiar sesión
@@ -1073,6 +1044,7 @@ def carga_masiva_liquidaciones(request):
                         existentes_cache[clave_existente] = existente
 
                     ya_existe = existente is not None
+                    protegida = ya_existe and _liquidacion_protegida(existente)
                     if ya_existe:
                         duplicados += 1
 
@@ -1089,6 +1061,9 @@ def carga_masiva_liquidaciones(request):
                         "mes": mes,
                         "año": anio,
                         "ya_existe": ya_existe,
+                        "protegida": protegida,
+                        "firmada": ya_existe and bool(existente.pdf_firmado or existente.firmada),
+                        "nombre_mes": MESES_ESPANOL.get(mes, mes),
                         "liquidacion": None,      # se llenará en el paso 2
                         "preview_index": preview_index,  # para ver el PDF
                     })
@@ -1106,6 +1081,9 @@ def carga_masiva_liquidaciones(request):
                         "mes": mes,
                         "año": anio,
                         "ya_existe": ya_existe,
+                        "protegida": protegida,
+                        "existente_id": existente.pk if existente else None,
+                        "version": _identidad_rectificacion(existente) if existente else None,
                         "filename": filename,
                         "pdf_base64": pdf_b64,
                     })
@@ -1119,7 +1097,9 @@ def carga_masiva_liquidaciones(request):
                 "confirmado": False,
             }
 
+            lote = uuid.uuid4().hex
             request.session["carga_liq_preview"] = {
+                "lote": lote,
                 "total_archivos": total_archivos,
                 "total_paginas": total_paginas,
                 "duplicados": duplicados,
@@ -1136,6 +1116,8 @@ def carga_masiva_liquidaciones(request):
 
     contexto = {
         "form": form,
+        "lote": lote,
+        "protegidas": [item for item in asociadas if item["protegida"]],
         "resumen": resumen,
         "asociadas": asociadas,
         "no_asociadas": no_asociadas,
@@ -1236,6 +1218,84 @@ def _identidad_rectificacion(liquidacion):
     )).encode()).hexdigest()
 
 
+def _guardar_liquidacion_masiva(item, usuario, responsable, modo, confirmar_rectificaciones):
+    pdf = ContentFile(base64.b64decode(item["pdf_base64"]), name=item["filename"])
+    archivo = None
+    nombre_anterior = None
+    try:
+        with transaction.atomic():
+            filas = Liquidacion.objects.filter(tecnico=usuario, mes=item["mes"], año=item["año"])
+            if connection.vendor == "sqlite":
+                filas.update(firmada=F("firmada"))
+            vigente = filas.select_for_update().first()
+            if vigente and modo == "solo_nuevas":
+                raise ValueError("Ya existía una liquidación para este trabajador y período. Se conservó la anterior.")
+
+            protegida = vigente is not None and _liquidacion_protegida(vigente)
+            if (
+                (vigente.pk if vigente else None) != item["existente_id"]
+                or (vigente and _identidad_rectificacion(vigente) != item["version"])
+                or protegida != item["protegida"]
+            ):
+                raise ValueError("La liquidación cambió después de la vista previa. Vuelve a revisar el PDF en una nueva carga.")
+
+            if protegida:
+                if not confirmar_rectificaciones:
+                    raise ValueError("Se conservó la liquidación con firma o historial.")
+                validacion = RectificarLiquidacionForm(
+                    {"version": item["version"], "motivo": "Reemplazo confirmado en carga masiva."},
+                    {"archivo": pdf},
+                )
+                if not validacion.is_valid():
+                    raise ValueError(" ".join(validacion.errors["archivo"]))
+                with fitz.open(stream=pdf.read(), filetype="pdf") as documento:
+                    pagina = documento[-1]
+                    if _tiene_marcas_de_firma(pagina, _recuadros_firma(pagina)):
+                        raise ValueError("El PDF ya tiene imágenes en la zona de firma. Adjunta el original sin firmas ni huellas.")
+                pdf.seek(0)
+                archivo = vigente.archivo_pdf_liquidacion
+                nombre_anterior = archivo.name
+                _guardar_rectificacion(vigente, filas, archivo, pdf, responsable, validacion.cleaned_data["motivo"])
+                vigente.refresh_from_db()
+                return vigente, False, True
+
+            liquidacion, creada = Liquidacion.objects.update_or_create(
+                tecnico=usuario, mes=item["mes"], año=item["año"],
+                defaults={"archivo_pdf_liquidacion": pdf, "pdf_firmado": None,
+                          "firmada": False, "fecha_firma": None},
+            )
+            nombre_mes = MESES_ESPANOL.get(int(item["mes"]), "Mes inválido")
+            crear_notificacion(
+                usuario=usuario, tipo="info", url=reverse("liquidaciones:listar"),
+                mensaje=f"Se ha cargado una nueva liquidación correspondiente a {nombre_mes} de {item['año']}.",
+            )
+            return liquidacion, creada, False
+    except Exception:
+        if archivo and archivo._committed and archivo.name != nombre_anterior:
+            try:
+                archivo.delete(save=False)
+            except Exception:
+                logger.warning("No se pudo retirar el PDF temporal de la carga masiva.")
+        raise
+
+
+def _guardar_rectificacion(vigente, filas, archivo, pdf, responsable, motivo):
+    RectificacionLiquidacion.objects.create(
+        liquidacion=vigente, responsable=responsable, motivo=motivo,
+        pdf_original=vigente.archivo_pdf_liquidacion.name or "",
+        pdf_firmado=vigente.pdf_firmado.name or "", fecha_firma=vigente.fecha_firma,
+    )
+    archivo.save(f"rectificada-{uuid.uuid4().hex}.pdf", pdf, save=False)
+    # El guardado habitual elimina los archivos reemplazados. Aquí quedan en el historial.
+    filas.update(archivo_pdf_liquidacion=archivo.name, pdf_firmado=None, fecha_firma=None, firmada=False)
+    from usuarios.push import programar
+    programar("liquidacion", [vigente.tecnico_id], vigente.pk, filas.db)
+    crear_notificacion(
+        usuario=vigente.tecnico, tipo="info", url=reverse("liquidaciones:listar"),
+        mensaje="Tienes una liquidación corregida disponible para revisar y firmar.",
+    )
+
+
 @login_required
 @rol_requerido("admin", "rrhh")
 def rectificar_liquidacion(request, pk):
@@ -1265,21 +1325,9 @@ def rectificar_liquidacion(request, pk):
                     messages.error(request, "La liquidación cambió. Revisa la versión actual antes de rectificar.")
                     return redirect("liquidaciones:rectificar", pk=pk)
 
-                RectificacionLiquidacion.objects.create(
-                    liquidacion=vigente, responsable=request.user, motivo=form.cleaned_data["motivo"],
-                    pdf_original=vigente.archivo_pdf_liquidacion.name or "",
-                    pdf_firmado=vigente.pdf_firmado.name or "", fecha_firma=vigente.fecha_firma,
-                )
                 archivo = vigente.archivo_pdf_liquidacion
-                archivo.save(f"rectificada-{uuid.uuid4().hex}.pdf", form.cleaned_data["archivo"], save=False)
-                # El guardado habitual elimina los archivos reemplazados. Aquí quedan en el historial.
-                filas.update(archivo_pdf_liquidacion=archivo.name, pdf_firmado=None, fecha_firma=None, firmada=False)
-                from usuarios.push import programar
-                programar("liquidacion", [vigente.tecnico_id], vigente.pk, filas.db)
-                crear_notificacion(
-                    usuario=vigente.tecnico, tipo="info", url=reverse("liquidaciones:listar"),
-                    mensaje="Tienes una liquidación corregida disponible para revisar y firmar.",
-                )
+                _guardar_rectificacion(vigente, filas, archivo, form.cleaned_data["archivo"],
+                                        request.user, form.cleaned_data["motivo"])
         except Exception:
             if archivo and archivo._committed and archivo.name != liquidacion.archivo_pdf_liquidacion.name:
                 try:
