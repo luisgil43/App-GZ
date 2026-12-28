@@ -4,10 +4,12 @@
 <main class="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-5">
   <header class="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-slate-900 to-sky-900 px-5 py-5 text-white shadow-sm sm:px-7">
     <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">🧾 Mis liquidaciones de sueldo</h1>
+    {% if mostrar_autorizacion_documental %}
     <a href="{% url 'rrhh:autorizacion_documental' %}"
        class="inline-flex rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50">
       📄 Mis autorizaciones
     </a>
+    {% endif %}
   </header>
 
   <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Liquidaciones">

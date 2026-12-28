@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from .models import Notificacion
 from django.db.models import Q  # ✅ Esto faltaba
 import json
@@ -9,6 +11,7 @@ def notificaciones_context(request):
             usuario=request.user).order_by('leido', '-fecha')
         return {
             'notificaciones_no_leidas': queryset.filter(leido=False).count(),
-            'notificaciones_recientes': queryset[:10]
+            'notificaciones_recientes': queryset[:10],
+            'mostrar_autorizacion_documental': settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
         }
     return {}

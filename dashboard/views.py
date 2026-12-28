@@ -4,6 +4,7 @@ import tempfile
 import uuid
 from datetime import date
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
@@ -130,6 +131,7 @@ def inicio(request):
     if mobile:
         result = JsonResponse({
             "api": "gz-mobile-dashboard-v1",
+            "autorizacionDocumental": settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
             "nombre": request.user.get_full_name() or request.user.get_username(),
             "mes": mes_actual_texto,
             "enProceso": sitios_en_proceso,

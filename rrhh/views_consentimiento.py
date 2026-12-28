@@ -63,7 +63,7 @@ def autorizacion_documental(request):
             return responder({"deshabilitada": True}, 409 if request.method == "POST" else 200)
         if request.method == "POST":
             raise Http404
-        return render(request, "rrhh/autorizacion_documental.html", {"deshabilitada": True})
+        return redirect("liquidaciones:listar")
 
     trabajador = request.user
     elecciones = AutorizacionDocumentacionLaboral.objects.filter(trabajador=trabajador)

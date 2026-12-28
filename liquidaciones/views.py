@@ -195,6 +195,7 @@ def listar_liquidaciones(request):
         return responder({
             "pagina": pagina.number, "paginas": pagina.paginator.num_pages, "cantidad": cantidad_int,
             "meses": list(MESES_ESPANOL.items()), "anios": list(años),
+            "autorizacionDocumental": settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
             "liquidaciones": [{
                 "id": item.pk, "periodo": f"{item.nombre_mes} {item.año}",
                 "firmada": bool(item.pdf_firmado), "fecha": fecha_movil(item.fecha_firma),
