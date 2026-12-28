@@ -62,6 +62,9 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
+ROLES_RECTIFICAR_LIQUIDACION = ('admin', 'pm', 'rrhh', 'facturacion')
+
+
 @login_required
 @rol_requerido('admin', 'pm', 'rrhh', 'facturacion')
 def admin_lista_liquidaciones(request):
@@ -139,6 +142,9 @@ def admin_lista_liquidaciones(request):
             "meses":    meses,
             "años":     años,
             "autorizacion_documental_habilitada": settings.RRHH_AUTORIZACION_DOCUMENTAL_HABILITADA,
+            "puede_rectificar": request.user.is_superuser or request.user.roles.filter(
+                nombre__in=ROLES_RECTIFICAR_LIQUIDACION
+            ).exists(),
         })
 
     except Exception as e:
@@ -1297,7 +1303,7 @@ def _guardar_rectificacion(vigente, filas, archivo, pdf, responsable, motivo):
 
 
 @login_required
-@rol_requerido("admin", "rrhh")
+@rol_requerido(*ROLES_RECTIFICAR_LIQUIDACION)
 def rectificar_liquidacion(request, pk):
     liquidacion = get_object_or_404(Liquidacion.objects.select_related("tecnico"), pk=pk)
     form = RectificarLiquidacionForm(
