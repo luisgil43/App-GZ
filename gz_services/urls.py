@@ -23,6 +23,7 @@ from django.views.generic import TemplateView
 urlpatterns = [
     path("terminos/", TemplateView.as_view(template_name="public/terminos.html"), name="terminos_servicio"),
     path("privacidad/", TemplateView.as_view(template_name="public/privacidad.html"), name="politica_privacidad"),
+    path("soporte/", TemplateView.as_view(template_name="public/soporte.html"), name="soporte_tecnico"),
     # Health check
     path("admin/", admin.site.urls),
     path("healthz", health_check),
