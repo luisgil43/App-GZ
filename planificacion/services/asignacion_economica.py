@@ -95,6 +95,7 @@ def aplicar_asignacion_economica(
     servicio,
     tecnicos_ids,
     tecnicos_anteriores_ids=None,
+    recalcular_montos=False,
 ):
     """
     Aplica las reglas económicas de asignación de técnicos.
@@ -174,7 +175,7 @@ def aplicar_asignacion_economica(
     # ========================================================
 
     if mes_normalizado < "2026-10":
-        if cambio_asignacion:
+        if cambio_asignacion or recalcular_montos:
             _proteger_pagos_del_servicio(
                 servicio, mes_normalizado, old_ids, final_ids, {}, False, servicio.monto_mmoo,
             )
@@ -294,7 +295,7 @@ def aplicar_asignacion_economica(
                 tecnico.pk
             )
 
-            if monto_existente is not None:
+            if monto_existente is not None and not recalcular_montos:
 
                 monto_individual = _decimal_monto(
                     monto_existente.monto
@@ -376,6 +377,7 @@ def aplicar_asignacion_economica(
 
             redistribuir_mmoo = (
                 cambio_asignacion
+                or recalcular_montos
                 or bool(ids_sin_monto)
                 or not montos_existentes
             )
@@ -536,7 +538,7 @@ def aplicar_asignacion_economica(
             nuevo_monto_mmoo
         )
 
-    if cambio_asignacion and (old_ids or final_ids):
+    if (cambio_asignacion or recalcular_montos) and (old_ids or final_ids):
         _proteger_pagos_del_servicio(
             servicio, mes_normalizado, old_ids, final_ids, montos_individuales,
             usa_modalidad_nueva, nuevo_monto_mmoo,
@@ -628,8 +630,7 @@ def aplicar_asignacion_economica(
             # ------------------------------------------------
 
             if (
-                usa_mmoo_cotizacion
-                and redistribuir_mmoo
+                (recalcular_montos or (usa_mmoo_cotizacion and redistribuir_mmoo))
                 and _decimal_monto(
                     registro.monto
                 ) != monto_individual

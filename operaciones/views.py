@@ -3048,14 +3048,15 @@ def editar_servicio_cotizado(request, pk):
     ):
         next_url = ""
 
-    puede_cambiar_mes = servicio.estado == "en_revision_supervisor" and (
-        request.user.es_admin_general or request.user.es_pm
+    es_admin = request.user.es_admin_general
+    puede_cambiar_mes = es_admin or (
+        request.user.es_pm and servicio.estado == "en_revision_supervisor"
     )
     puede_editar = servicio.estado in {"cotizado", "aprobado_pendiente"} or (
-        request.user.is_superuser or request.user.es_facturacion or request.user.es_pm
+        es_admin or request.user.es_facturacion or request.user.es_pm
     )
     solo_mes = puede_cambiar_mes and not puede_editar
-    guardar_mes = request.POST.get("accion") == "guardar_mes_produccion"
+    guardar_mes = not es_admin and request.POST.get("accion") == "guardar_mes_produccion"
     form_mes = None
     if puede_cambiar_mes and (guardar_mes or solo_mes):
         form_mes = MesProduccionCotizacionForm(
@@ -3161,7 +3162,7 @@ def editar_servicio_cotizado(request, pk):
                 # PROTEGER SERVICIOS CON TÉCNICOS
                 # ====================================================
 
-                if condiciones_economicas_protegidas:
+                if condiciones_economicas_protegidas and not es_admin:
 
                     cambios_economicos = (
                         servicio.proyecto_id != proyecto_anterior_id
@@ -3202,6 +3203,19 @@ def editar_servicio_cotizado(request, pk):
                 # GUARDAR SI NO EXISTEN ERRORES
                 # ====================================================
 
+                mes_origen = normalizar_mes_produccion(mes_anterior)
+                cambia_mes = mes_normalizado != mes_origen
+                monto_original = (
+                    monto_mmoo_cotizacion_anterior
+                    if monto_mmoo_cotizacion_anterior is not None else monto_mmoo_anterior
+                )
+                recalcular_montos = es_admin and tiene_tecnicos and (
+                    cambia_mes or (modalidad or "") != (modalidad_anterior or "")
+                    or (modalidad == "mmoo_cotizacion" and monto_ingresado != monto_original)
+                    or (mes_normalizado < "2026-10" and monto_ingresado != monto_mmoo_anterior)
+                    or servicio.actividad_id != actividad_anterior_id
+                )
+
                 if not form.errors:
 
                     # --------------------------------------------
@@ -3210,7 +3224,9 @@ def editar_servicio_cotizado(request, pk):
 
                     if mes_normalizado >= "2026-10":
 
-                        if condiciones_economicas_protegidas:
+                        if condiciones_economicas_protegidas and not recalcular_montos and (
+                            not es_admin or tiene_tecnicos or tiene_montos_registrados
+                        ):
 
                             # Conservar importes originales.
 
@@ -3244,7 +3260,7 @@ def editar_servicio_cotizado(request, pk):
 
                     else:
 
-                        if condiciones_economicas_protegidas:
+                        if condiciones_economicas_protegidas and not es_admin:
 
                             servicio.monto_mmoo = monto_mmoo_anterior
 
@@ -3274,7 +3290,7 @@ def editar_servicio_cotizado(request, pk):
                     # ====================================================
 
                     cambia_mes_en_revision = (
-                        puede_cambiar_mes
+                        puede_cambiar_mes and not es_admin
                         and servicio.id_claro == id_claro_anterior
                         and mes_normalizado != normalizar_mes_produccion(mes_anterior)
                     )
@@ -3293,14 +3309,44 @@ def editar_servicio_cotizado(request, pk):
                             servicio.sitio_planificado = None
                     # Si no cambiaron sitio ni periodo y no hay
                     # candidato nuevo, conservar el vinculo existente.
-                    servicio.save()
+                    try:
+                        with transaction.atomic():
+                            vigente = ServicioCotizado.objects.select_for_update().get(pk=pk)
+                            if es_admin and cambia_mes:
+                                from operaciones.models import ProduccionCoordinacion
 
-                    messages.success(
-                        request,
-                        "Cotización actualizada correctamente.",
-                    )
+                                coordinacion = ProduccionCoordinacion.objects.select_for_update().filter(servicio=vigente)
+                                if coordinacion.exclude(
+                                    estado=ProduccionCoordinacion.Estado.PENDIENTE, pago__isnull=True,
+                                ).exists():
+                                    raise ErrorAsignacionEconomica(
+                                        "La coordinación de este DU ya fue revisada o vinculada a un pago. "
+                                        "Comunícate con Recursos Humanos para cambiar el período."
+                                    )
+                                coordinacion.update(mes=mes_normalizado)
+                            if recalcular_montos:
+                                from planificacion.services.asignacion_economica import _proteger_pagos_del_servicio
 
-                    return redirect(next_url or "operaciones:listar_servicios_pm")
+                                ids = set(vigente.trabajadores_asignados.values_list("pk", flat=True))
+                                if cambia_mes and ids:
+                                    if vigente.montos_tecnicos.filter(aprobado=True).exists():
+                                        raise ErrorAsignacionEconomica(
+                                            "No se puede trasladar la producción de este DU porque tiene "
+                                            "importes individuales aprobados. Comunícate con Recursos Humanos."
+                                        )
+                                    _proteger_pagos_del_servicio(
+                                        vigente, mes_origen, ids, set(), {}, False, vigente.monto_mmoo,
+                                    )
+                            servicio.save()
+                            if recalcular_montos and ids:
+                                aplicar_asignacion_economica(
+                                    servicio=servicio, tecnicos_ids=ids, recalcular_montos=True,
+                                )
+                    except ErrorAsignacionEconomica as exc:
+                        form.add_error(None, str(exc))
+                    else:
+                        messages.success(request, "Cotización actualizada correctamente.")
+                        return redirect(next_url or "operaciones:listar_servicios_pm")
 
         if form.errors:
 
@@ -3343,7 +3389,7 @@ def editar_servicio_cotizado(request, pk):
             "servicio": servicio,
             "next_url": next_url,
             "actividades_disponibles": actividades_disponibles,
-            "condiciones_economicas_protegidas": condiciones_economicas_protegidas,
+            "condiciones_economicas_protegidas": condiciones_economicas_protegidas and not es_admin,
         },
     )
 
