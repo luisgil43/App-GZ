@@ -869,6 +869,9 @@ class MonthlyPayment(models.Model):
                               default="pending_user", db_index=True)
     reject_reason = models.TextField(blank=True, default="")
 
+    # Líneas del pago técnico fijadas al aprobarlo. Los pagos anteriores no tienen desglose histórico.
+    detalle_tecnico_aprobado = models.JSONField(null=True, blank=True, editable=False)
+
     # Mes efectivo en que se marcó como pagado (YYYY-MM)
     paid_month = models.CharField(max_length=7, blank=True, default="")
 

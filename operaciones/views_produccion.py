@@ -1474,6 +1474,13 @@ def _importes_produccion(servicios, tech_id=None):
             yield servicio, tecnico.pk, parte
 
 
+def _detalle_tecnico_guardado(pago):
+    return [
+        {**linea, "subtotal": Decimal(linea["subtotal"])}
+        for linea in pago.detalle_tecnico_aprobado
+    ]
+
+
 def _detalle_pago_coordinacion(pago):
     return [
         {
@@ -1517,8 +1524,8 @@ def _sync_monthly_totals(month: str, create_missing: bool = True, *, importes=No
 
             if mp:
 
-                # Un pago pendiente puede incorporar ajustes posteriores a la aprobación.
-                if mp.status == "paid":
+                # Los pagos con desglose aprobado conservan el total de sus líneas.
+                if mp.status == "paid" or mp.detalle_tecnico_aprobado is not None:
                     continue
 
                 if mp.amount != amount:
@@ -1682,6 +1689,8 @@ def admin_monthly_payments(request):
     def detalle_pago(pago):
         if pago.concepto == "coordinacion":
             return _detalle_pago_coordinacion(pago)
+        if pago.detalle_tecnico_aprobado is not None:
+            return _detalle_tecnico_guardado(pago)
         return _details_for(pago.technician_id, pago.month)
 
     top = list(top_qs)
@@ -2144,7 +2153,12 @@ def user_monthly_payments(request):
 
     for mp in mine:
 
-        mp.details = _detalle_pago_coordinacion(mp) if mp.concepto == "coordinacion" else details.get(mp.month, [])
+        if mp.concepto == "coordinacion":
+            mp.details = _detalle_pago_coordinacion(mp)
+        elif mp.detalle_tecnico_aprobado is not None:
+            mp.details = _detalle_tecnico_guardado(mp)
+        else:
+            mp.details = details.get(mp.month, [])
 
         # El registro mensual es la fuente del importe
         # aprobado o pendiente de aprobación.
@@ -2306,9 +2320,29 @@ def user_approve_monthly(request, pk: int):
             estado=ProduccionCoordinacion.Estado.ACEPTADA, aceptada_en=timezone.now(),
         )
 
+    campos = ["status", "reject_reason", "updated_at"]
+    if mp.concepto == "tecnica":
+        importes = list(_importes_produccion(_servicios_produccion_mes(mp.month), mp.technician_id))
+        if sum((monto for _, _, monto in importes), Decimal("0.00")) != mp.amount:
+            return _respuesta_accion_pago(
+                request, movil, messages.ERROR,
+                "El detalle de producción cambió. Actualiza y revisa los importes antes de aprobar.", 409,
+            )
+        mp.detalle_tecnico_aprobado = []
+        for servicio, _, monto in importes:
+            du, proyecto = _fmt_du_and_pid(servicio)
+            mp.detalle_tecnico_aprobado.append({
+                "servicio_id": servicio.pk,
+                "du": du,
+                "project_id": proyecto,
+                "subtotal": str(monto),
+                "observacion": servicio.detalle_tarea if servicio.estado in AJ_POS | AJ_NEG else "",
+            })
+        campos.append("detalle_tecnico_aprobado")
+
     mp.reject_reason = ""
     mp.status = "pending_payment"
-    mp.save(update_fields=["status", "reject_reason", "updated_at"])
+    mp.save(update_fields=campos)
     return _respuesta_accion_pago(request, movil, messages.SUCCESS, "Monto aprobado. Esperando pago.", 200)
 
 
@@ -3060,6 +3094,11 @@ def exportar_pagos_pendientes_excel(request):
 
         if pago.concepto == "coordinacion":
             for detalle in _detalle_pago_coordinacion(pago):
+                ws2.append([nombre, pago.month, detalle["du"], detalle["project_id"], float(detalle["subtotal"])])
+            continue
+
+        if pago.detalle_tecnico_aprobado is not None:
+            for detalle in _detalle_tecnico_guardado(pago):
                 ws2.append([nombre, pago.month, detalle["du"], detalle["project_id"], float(detalle["subtotal"])])
             continue
 

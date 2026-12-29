@@ -4,7 +4,7 @@ from django.db import transaction
 
 from operaciones.models import (MonthlyPayment, MontoTecnicoServicio,
                                 ServicioCotizado)
-from operaciones.services.tarifas import (TarifaNoConfigurada,
+from operaciones.services.tarifas import (ESTADOS_AJUSTES, TarifaNoConfigurada,
                                           normalizar_mes_produccion,
                                           obtener_tarifa_tecnico)
 from usuarios.models import CustomUser
@@ -32,6 +32,61 @@ def _decimal_monto(valor):
         CENTAVO,
         rounding=ROUND_HALF_UP,
     )
+
+
+def _proteger_pagos_del_servicio(
+    servicio, mes, old_ids, final_ids, montos, usa_montos_individuales, nuevo_mmoo,
+):
+    from operaciones.views_produccion import ESTADOS_PROD_Y_AJUSTES, _monto_firmado_por_estado
+    from operaciones.services.tarifas import obtener_monto_tecnico
+
+    pagos = (
+        MonthlyPayment.objects.select_for_update(of=("self",))
+        .filter(concepto="tecnica", technician_id__in=old_ids | final_ids, month=mes,
+                status__in=ESTADOS_PAGO_PROTEGIDOS)
+        .select_related("technician").order_by("pk")
+    )
+    du = servicio.du
+    du = du if du.upper().startswith("DU") else f"DU{du}"
+    for pago in pagos:
+        tecnico_id = pago.technician_id
+        if pago.detalle_tecnico_aprobado is None:
+            # En pagos antiguos solo existe el desglose de producción calculado hoy.
+            if tecnico_id not in old_ids or servicio.estado not in ESTADOS_PROD_Y_AJUSTES:
+                continue
+            monto_anterior = _monto_firmado_por_estado(
+                obtener_monto_tecnico(servicio, pago.technician), servicio.estado,
+            )
+        else:
+            linea = next((linea for linea in pago.detalle_tecnico_aprobado
+                          if linea["servicio_id"] == servicio.pk), None)
+            if linea is None:
+                continue
+            monto_anterior = Decimal(linea["subtotal"])
+
+        if tecnico_id in final_ids:
+            if mes < "2026-10" or servicio.estado in ESTADOS_AJUSTES:
+                monto_nuevo = _monto_firmado_por_estado(
+                    _decimal_monto(Decimal(str(nuevo_mmoo or 0)) / len(final_ids)), servicio.estado,
+                )
+            elif usa_montos_individuales:
+                monto_nuevo = montos.get(tecnico_id)
+            else:
+                monto_nuevo = _decimal_monto(obtener_tarifa_tecnico(pago.technician, mes))
+            if monto_nuevo == monto_anterior:
+                continue
+
+        tecnico = pago.technician.get_full_name() or pago.technician.get_username()
+        accion = "quitar" if tecnico_id not in final_ids else "cambiar el importe de"
+        estado = pago.get_status_display()
+        if pago.detalle_tecnico_aprobado is None:
+            motivo = f"el servicio figura en el desglose actual del pago #{pago.pk} ({estado})"
+        else:
+            motivo = f"el importe de este servicio se incluyó en el pago #{pago.pk} ({estado})"
+        raise ErrorAsignacionEconomica(
+            f"No se puede {accion} a {tecnico} en el servicio {du} porque {motivo}. "
+            "Comunícate con Recursos Humanos para revisar el ajuste."
+        )
 
 
 @transaction.atomic
@@ -119,6 +174,10 @@ def aplicar_asignacion_economica(
     # ========================================================
 
     if mes_normalizado < "2026-10":
+        if cambio_asignacion:
+            _proteger_pagos_del_servicio(
+                servicio, mes_normalizado, old_ids, final_ids, {}, False, servicio.monto_mmoo,
+            )
 
         return {
             "servicio": servicio,
@@ -164,29 +223,6 @@ def aplicar_asignacion_economica(
     usa_modalidad_nueva = (
         usa_tarifa_actividad or usa_mmoo_cotizacion
     )
-
-    # ========================================================
-    # PROTEGER PAGOS DEL PERÍODO
-    # ========================================================
-
-    involucrados = old_ids | final_ids
-
-    if involucrados and cambio_asignacion:
-
-        pagos_protegidos = MonthlyPayment.objects.filter(
-            concepto="tecnica",
-            technician_id__in=involucrados,
-            month=mes_normalizado,
-            status__in=ESTADOS_PAGO_PROTEGIDOS,
-        )
-
-        if pagos_protegidos.exists():
-
-            raise ErrorAsignacionEconomica(
-                "No se puede modificar la asignación porque "
-                "uno o más técnicos tienen pagos aprobados, "
-                "pendientes de pago o pagados para este mes."
-            )
 
     # ========================================================
     # CARGAR MONTOS EXISTENTES
@@ -498,6 +534,12 @@ def aplicar_asignacion_economica(
 
         nuevo_monto_mmoo = _decimal_monto(
             nuevo_monto_mmoo
+        )
+
+    if cambio_asignacion and (old_ids or final_ids):
+        _proteger_pagos_del_servicio(
+            servicio, mes_normalizado, old_ids, final_ids, montos_individuales,
+            usa_modalidad_nueva, nuevo_monto_mmoo,
         )
 
     # ========================================================
