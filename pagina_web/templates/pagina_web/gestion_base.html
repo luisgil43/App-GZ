@@ -14,6 +14,22 @@
 .web-panel th,.web-card{background:#f2f6fa}.web-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0}
 .web-card{border:1px solid #dbe5f0;border-radius:12px;padding:12px}.web-card strong{display:block;font-size:24px}.web-panel img{max-width:200px}
 .web-panel details{padding:10px;border:1px solid #dbe5f0;border-radius:9px;margin-top:12px}
+ .web-chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:16px;margin:20px 0}
+.web-chart{padding:17px;min-width:0;border:1px solid #dbe5f0;border-radius:12px;background:#fff}
+.web-chart header{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.web-chart h2{margin:0 0 12px}.web-chart header>strong{font-size:1.25rem;color:#075985}
+.web-chart-plot{display:flex;height:155px;gap:9px;margin-bottom:23px;padding-inline:2px}
+.web-chart-axis{display:flex;flex-direction:column;justify-content:space-between;color:#53687c;font-size:.74rem}
+.web-chart-bars{min-width:0;flex:1;display:flex;gap:1px;border-bottom:1px solid #8eabc1;background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),#e4edf4 calc(25% - 1px),#e4edf4 25%)}
+.web-chart-day{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;justify-content:center}
+.web-chart-day i{width:min(90%,25px);height:var(--altura);background:linear-gradient(#2783ae,#08618e);border-radius:4px 4px 0 0}
+.web-chart-day span{position:absolute;bottom:-19px;white-space:nowrap;color:#53687c;font-size:.65rem}
+.web-chart details table{min-width:0}
+.web-chart-empty{margin:0;color:#53687c;padding:12px 0}
+.web-chart-rank{display:grid;grid-template-columns:minmax(0,1fr) minmax(55px,1fr) auto;gap:8px;align-items:center;margin:9px 0;font-size:.83rem}
+.web-chart-rank progress{width:100%;accent-color:#08618e}
+.web-disclosure summary,.web-chart summary{cursor:pointer;font-weight:700}
+.web-disclosure li{margin:8px 0}
 </style>{% endblock %}
 {% block dashboard_content %}
 <section class="web-panel"><h1>{{ titulo }}</h1>
@@ -23,4 +39,14 @@
 <a href="{% url 'pagina_web:configuracion' %}">Configuración</a><a href="{% url 'pagina_web:inicio' %}">Ver página web ↗</a>
 </nav>
 {% block gestion %}{% endblock %}
+{% for grupo, enlaces in grupos_menu %}
+<details class="web-disclosure"{% for clave, texto in enlaces %}{% if modulo == clave %} open{% endif %}{% endfor %}>
+  <summary>{{ grupo }}</summary>
+  <nav class="web-nav" aria-label="{{ grupo }}">{% for clave, texto in enlaces %}<a href="{% url 'pagina_web:gestion_lista' clave %}">{{ texto }}</a>{% endfor %}</nav>
+  {% if graficos %}
+    {% if grupo == "Cotizaciones" %}{% include "pagina_web/gestion_recientes.html" with nombre="Cotizaciones recientes" modulo_reciente="cotizaciones" items=cotizaciones_recientes %}
+    {% else %}{% include "pagina_web/gestion_recientes.html" with nombre="Postulaciones recientes" modulo_reciente="postulacion" items=postulaciones_recientes %}{% endif %}
+  {% endif %}
+</details>
+{% endfor %}
 </section>{% endblock %}

@@ -190,3 +190,6 @@ footer{background:#111923;color:#e2e9f2;padding:50px 0}.pie{display:grid;grid-te
 .gestion-visual figcaption{color:#dce6f0}
 @media(max-width:920px){.catalogo-tarjetas,.sectores-lista{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:590px){.catalogo-tarjetas,.sectores-lista,.gestion-beneficios dl{grid-template-columns:1fr}}
+
+.formulario .helptext{margin-top:6px;color:var(--suave);font-size:.86rem;line-height:1.45}
+.formulario :is(input,textarea)::placeholder{color:#637384;opacity:1}

@@ -187,3 +187,33 @@ class PaginaWebTests(TestCase):
         self.assertContains(self.client.get(detalle), "Resultado documentado")
         self.assertContains(self.client.get(self.url("inicio")), self.url("proyectos"))
         self.assertContains(self.client.get(self.url("sitemap")), detalle)
+
+    def test_menu_gestion_abre_listados_con_registros(self):
+        from .administracion import MODULOS, GRUPOS
+        from .models import Imagen
+
+        self.client.force_login(self.usuario("facturacion"))
+        Imagen.objects.create(titulo="Imagen de prueba", alt="Prueba", archivo="prueba.webp")
+        for tipo in ("cotizaciones", "contacto", "postulacion"):
+            Solicitud.objects.create(tipo=tipo, nombre=f"Prueba {tipo}", clave_envio=uuid4())
+        for modulo in MODULOS + [clave for _, claves in GRUPOS for clave in claves]:
+            with self.subTest(modulo=modulo):
+                url = self.url("analitica") if modulo == "analitica" else self.url("gestion_lista", modulo)
+                self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(self.url("configuracion")).status_code, 200)
+
+    def test_dashboard_graficos_respetan_periodo_y_separan_solicitudes(self):
+        self.client.force_login(self.usuario("facturacion"))
+        hoy = timezone.localdate()
+        Visita.objects.create(dia=hoy, pagina="/web/", dispositivo="Escritorio", cantidad=5)
+        Visita.objects.create(dia=hoy - timedelta(days=8), pagina="/web/", dispositivo="Escritorio", cantidad=20)
+        Solicitud.objects.create(tipo="cotizaciones", nombre="Cotización de prueba", clave_envio=uuid4())
+        Solicitud.objects.create(tipo="postulacion", nombre="Postulación de prueba", clave_envio=uuid4())
+        respuesta = self.client.get(self.url("dashboard"), {"dias": "7"})
+        visitas = respuesta.context["graficos"][0]
+        self.assertEqual(visitas["total"], 5)
+        self.assertEqual([barra["valor"] for barra in visitas["barras"]], [0, 0, 0, 0, 0, 0, 5])
+        self.assertContains(respuesta, "<summary>Cotizaciones</summary>", html=True)
+        self.assertContains(respuesta, "<summary>Contratación</summary>", html=True)
+        self.assertContains(respuesta, "Cotización de prueba")
+        self.assertContains(respuesta, "Postulación de prueba")

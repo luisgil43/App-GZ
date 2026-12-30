@@ -1,0 +1,2 @@
+<h2>{{ nombre }}</h2>
+  <ul>{% for item in items %}<li><a href="{% url 'pagina_web:editar' modulo_reciente item.pk %}">{{ item.nombre }}</a> · {{ item.estado }} · {{ item.creado|date:"d/m/Y" }}</li>{% empty %}<li>Sin registros en este período.</li>{% endfor %}</ul>

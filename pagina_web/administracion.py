@@ -28,7 +28,8 @@ EXTRAS = {
     "portada": "link", "ofertas": "region comuna fecha_inicio fecha_cierre funciones requisitos experiencia jornada contrato vacantes",
 }
 MODULOS = ["portada", "corporativa", "servicios", "aplicaciones", "proyectos", "multimedia",
-           "cotizaciones", "contacto", "ofertas", "postulacion", "analitica", "notificaciones", "seo", "auditoria"]
+           "analitica", "notificaciones", "seo", "auditoria"]
+GRUPOS = [("Cotizaciones", ("cotizaciones", "contacto")), ("Contratación", ("ofertas", "postulacion"))]
 
 
 def auditoria(request, modulo, registro, accion, cambios=""):
@@ -36,7 +37,26 @@ def auditoria(request, modulo, registro, accion, cambios=""):
 
 
 def panel(request, plantilla, **contexto):
-    return render(request, f"pagina_web/{plantilla}.html", {"menu": [(m, TITULOS[m]) for m in MODULOS], **contexto})
+    return render(request, f"pagina_web/{plantilla}.html", {
+        "menu": [(m, TITULOS[m]) for m in MODULOS],
+        "grupos_menu": [(titulo, [(m, TITULOS[m]) for m in claves]) for titulo, claves in GRUPOS],
+        **contexto,
+    })
+
+
+def grafico_diario(titulo, puntos, dias, inicio):
+    por_dia = {punto["dia"]: punto["total"] for punto in puntos}
+    maximo = max(por_dia.values(), default=0) or 1
+    barras = []
+    intervalo = max(dias // 6, 1)
+    for indice in range(dias):
+        dia = inicio + timedelta(days=indice)
+        valor = por_dia.get(dia, 0)
+        barras.append({
+            "dia": dia, "valor": valor, "altura": round(100 * valor / maximo),
+            "etiqueta": indice in (0, dias - 1) or indice % intervalo == 0 and indice < dias - 3,
+        })
+    return {"titulo": titulo, "barras": barras, "maximo": maximo, "total": sum(por_dia.values())}
 
 
 @gestion_web
@@ -46,8 +66,8 @@ def dashboard(request, analitica=False):
     dias = request.GET.get("dias", "30")
     dias = int(dias) if dias in {"7", "30", "90"} else 30
     inicio = hoy - timedelta(days=dias - 1)
-    visitas = Visita.objects.filter(dia__gte=inicio)
-    solicitudes = Solicitud.objects.filter(creado__date__gte=inicio)
+    visitas = Visita.objects.filter(dia__range=(inicio, hoy))
+    solicitudes = Solicitud.objects.filter(creado__date__range=(inicio, hoy))
     total = visitas.aggregate(total=Sum("cantidad"))["total"] or 0
     indicadores = [
         ("Visitas en el período", total),
@@ -62,18 +82,28 @@ def dashboard(request, analitica=False):
         ("Avisos pendientes o fallidos", Notificacion.objects.exclude(estado="Enviado").count()),
         ("Solicitudes por cada 100 visitas", round(solicitudes.count() * 100 / total, 1) if total else "—"),
     ]
-    serie = visitas.values("dia").annotate(total=Sum("cantidad")).order_by("-dia")[:30]
-    ranking = visitas.filter(pagina__startswith="/web/servicios/").exclude(pagina="/web/servicios/").values("pagina").annotate(total=Sum("cantidad")).order_by("-total")[:10]
-    series = []
+    graficos = [grafico_diario(
+        "Visitas por día", visitas.values("dia").annotate(total=Sum("cantidad")).order_by(), dias, inicio
+    )]
+    conteos = list(solicitudes.annotate(dia=TruncDate("creado")).values("tipo", "dia")
+                   .annotate(total=Count("pk")).order_by())
     for codigo, etiqueta in Solicitud.TIPOS:
-        puntos = list(solicitudes.filter(tipo=codigo).annotate(dia=TruncDate("creado")).values("dia")
-                      .annotate(total=Count("pk")).order_by("dia"))
-        series.append((etiqueta, puntos, max((punto["total"] for punto in puntos), default=1)))
-    regiones = solicitudes.exclude(region="").values("region").annotate(total=Count("pk")).order_by("-total")[:15]
-    serie = list(serie)
-    return panel(request, "dashboard", titulo="Analítica" if analitica else "Dashboard web", indicadores=indicadores,
-                 dias=dias, serie=serie, max_visitas=max((punto["total"] for punto in serie), default=1),
-                 ranking=ranking, regiones=regiones, series=series, recientes=solicitudes[:8])
+        graficos.append(grafico_diario(etiqueta, (p for p in conteos if p["tipo"] == codigo), dias, inicio))
+    ranking = list(visitas.filter(pagina__startswith="/web/servicios/").exclude(pagina="/web/servicios/")
+                   .values("pagina").annotate(total=Sum("cantidad")).order_by("-total")[:10])
+    nombres = {reverse("pagina_web:detalle_servicios", args=[slug]): titulo
+               for slug, titulo in Contenido.objects.filter(tipo="servicios").values_list("slug", "titulo")}
+    for fila in ranking:
+        fila["titulo"] = nombres.get(fila["pagina"], fila["pagina"])
+    regiones = list(solicitudes.exclude(region="").values("region").annotate(total=Count("pk")).order_by("-total")[:15])
+    return panel(
+        request, "dashboard", titulo="Analítica" if analitica else "Dashboard web",
+        indicadores=indicadores, dias=dias, graficos=graficos, ranking=ranking, regiones=regiones,
+        max_ranking=max((fila["total"] for fila in ranking), default=1),
+        max_regiones=max((fila["total"] for fila in regiones), default=1),
+        cotizaciones_recientes=solicitudes.filter(tipo="cotizaciones")[:6],
+        postulaciones_recientes=solicitudes.filter(tipo="postulacion")[:6],
+    )
 
 
 def filtrar_solicitudes(request, modulo):

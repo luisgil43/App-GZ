@@ -1,10 +1,27 @@
 {% extends "pagina_web/gestion_base.html" %}
 {% block gestion %}
-<form class="web-actions"><label for="dias">Período</label><select id="dias" name="dias"><option value="7"{% if dias == 7 %} selected{% endif %}>7 días</option><option value="30"{% if dias == 30 %} selected{% endif %}>30 días</option><option value="90"{% if dias == 90 %} selected{% endif %}>90 días</option></select><button class="web-btn">Aplicar</button></form>
+<form class="web-actions" method="get"><label for="dias">Período</label><select id="dias" name="dias"><option value="7"{% if dias == 7 %} selected{% endif %}>7 días</option><option value="30"{% if dias == 30 %} selected{% endif %}>30 días</option><option value="90"{% if dias == 90 %} selected{% endif %}>90 días</option></select><button class="web-btn">Aplicar</button></form>
 <div class="web-kpis">{% for etiqueta, valor in indicadores %}<div class="web-card"><span>{{ etiqueta }}</span><strong>{{ valor }}</strong></div>{% endfor %}</div>
-<h2>Visitas por día</h2>{% for fila in serie %}<p>{{ fila.dia|date:"d/m/Y" }} · <meter min="0" max="{{ max_visitas|stringformat:"d" }}" value="{{ fila.total|stringformat:"d" }}">{{ fila.total }}</meter> {{ fila.total }}</p>{% empty %}<p>Sin visitas en el período.</p>{% endfor %}
-<h2>Servicios más consultados</h2>{% for fila in ranking %}<p>{{ fila.pagina }} · {{ fila.total }}</p>{% empty %}<p>Sin consultas en el período.</p>{% endfor %}
-{% for etiqueta, puntos, maximo in series %}<h2>{{ etiqueta }} por día</h2>{% for punto in puntos %}<p>{{ punto.dia|date:"d/m/Y" }} · <meter min="0" max="{{ maximo|stringformat:"d" }}" value="{{ punto.total|stringformat:"d" }}">{{ punto.total }}</meter> {{ punto.total }}</p>{% empty %}<p>Sin solicitudes en el período.</p>{% endfor %}{% endfor %}
-<h2>Solicitudes por región</h2>{% for fila in regiones %}<p>{{ fila.region }} · {{ fila.total }}</p>{% empty %}<p>Sin registros por región en el período.</p>{% endfor %}
-<h2>Actividad reciente</h2>{% for item in recientes %}<p><a href="{% url 'pagina_web:editar' item.tipo item.pk %}">{{ item.get_tipo_display }} · {{ item.nombre }}</a> · {{ item.creado|date:"d/m/Y" }}</p>{% empty %}<p>Sin solicitudes en el período.</p>{% endfor %}
+<div class="web-chart-grid">
+{% for grafico in graficos %}
+<section class="web-chart">
+  <header><h2>{{ grafico.titulo }}</h2><strong>{{ grafico.total }}</strong></header>
+  {% if grafico.total %}
+  <div class="web-chart-plot" aria-hidden="true">
+    <div class="web-chart-axis"><span>{{ grafico.maximo }}</span><span>0</span></div>
+    <div class="web-chart-bars">{% for punto in grafico.barras %}
+      <div class="web-chart-day" title="{{ punto.dia|date:'d/m/Y' }} · {{ punto.valor }}"><i style="--altura:{{ punto.altura|stringformat:'d' }}%"></i>{% if punto.etiqueta %}<span>{{ punto.dia|date:"d/m" }}</span>{% endif %}</div>
+    {% endfor %}</div>
+  </div>
+  <details><summary>Ver valores diarios</summary><div class="web-scroll"><table><thead><tr><th>Fecha</th><th>Total</th></tr></thead><tbody>{% for punto in grafico.barras %}<tr><td>{{ punto.dia|date:"d/m/Y" }}</td><td>{{ punto.valor }}</td></tr>{% endfor %}</tbody></table></div></details>
+  {% else %}<p class="web-chart-empty">Sin registros en este período.</p>{% endif %}
+</section>
+{% endfor %}
+<section class="web-chart"><h2>Servicios más consultados</h2>
+{% for fila in ranking %}<div class="web-chart-rank"><span>{{ fila.titulo }}</span><progress max="{{ max_ranking|stringformat:'d' }}" value="{{ fila.total|stringformat:'d' }}" aria-label="{{ fila.titulo }}"></progress><strong>{{ fila.total }}</strong></div>{% empty %}<p class="web-chart-empty">Sin consultas en este período.</p>{% endfor %}
+</section>
+<section class="web-chart"><h2>Solicitudes por región</h2>
+{% for fila in regiones %}<div class="web-chart-rank"><span>{{ fila.region }}</span><progress max="{{ max_regiones|stringformat:'d' }}" value="{{ fila.total|stringformat:'d' }}" aria-label="{{ fila.region }}"></progress><strong>{{ fila.total }}</strong></div>{% empty %}<p class="web-chart-empty">Sin solicitudes con región en este período.</p>{% endfor %}
+</section>
+</div>
 {% endblock %}

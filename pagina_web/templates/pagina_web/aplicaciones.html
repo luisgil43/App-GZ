@@ -7,7 +7,7 @@
     {% if config.app_google_play %}<a class="boton" href="{{ config.app_google_play }}">Google Play ↗</a>{% else %}<span class="app-plataforma">Android · Google Play</span>{% endif %}
     {% if config.app_app_store %}<a class="boton" href="{{ config.app_app_store }}">App Store ↗</a>{% else %}<span class="app-plataforma">iPhone · App Store</span>{% endif %}
   </div></div>
-  <figure class="gestion-visual">{% include "pagina_web/app_visual.html" %}{% if not item.imagen_id %}<figcaption>Composición ilustrativa a partir de pantallas de Miltel.</figcaption>{% endif %}</figure>
+  <figure class="gestion-visual">{% include "pagina_web/app_visual.html" %}</figure>
 </div></section>
 <section class="ancho seccion gestion-beneficios">
   <h2>Cómo apoyamos cada intervención</h2>
@@ -53,7 +53,6 @@
       <p>Miltel ordena las fotos por requerimiento y arma el reporte en Excel con la información registrada.</p>
     </li>
   </ol>
-  <p class="nota-visual">Demostración ilustrativa con coordenadas de ejemplo.</p>
   {% if item.descripcion %}<div class="detalle">{{ item.descripcion|linebreaks }}</div>{% endif %}
 </section>
 <section class="fondo"><div class="ancho seccion">

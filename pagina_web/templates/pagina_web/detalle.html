@@ -2,7 +2,6 @@
 {% block contenido %}
 <section class="cabecera"><div class="ancho">{% if preview %}<p>Vista previa de administración</p>{% endif %}{% if tipo == "servicios" and linea_cotizacion and linea_cotizacion.pk != item.pk %}<p class="etiqueta">{{ linea_cotizacion.titulo }}</p>{% elif item.categoria and item.categoria != item.titulo %}<p class="etiqueta">{{ item.categoria }}</p>{% endif %}<h1>{{ item.titulo }}</h1><p>{{ item.resumen }}</p></div></section>
 <section class="ancho seccion detalle">{% include "pagina_web/foto.html" %}
-{% if tipo == "servicios" and item.imagen_inicial and not item.imagen_id %}<p class="nota-visual">Imagen ilustrativa</p>{% endif %}
 {% if tipo == "proyectos" %}
   <h2>Necesidad del cliente</h2>{{ item.necesidad|linebreaks }}
   <h2>Alcance ejecutado</h2>{{ item.descripcion|linebreaks }}

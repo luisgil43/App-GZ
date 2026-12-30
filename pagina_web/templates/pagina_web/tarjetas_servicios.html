@@ -2,7 +2,7 @@
   {% for item in servicios %}
   <article class="ficha-servicio">
     {% if item.imagen_id or item.imagen_inicial %}
-    <figure>{% include "pagina_web/foto.html" %}{% if not item.imagen_id %}<figcaption>Imagen ilustrativa</figcaption>{% endif %}</figure>
+    <figure>{% include "pagina_web/foto.html" %}</figure>
     {% endif %}
     <div class="ficha-servicio-texto">
       {% if tipo == "servicios" %}<h2>{{ item.titulo }}</h2>{% else %}<h3>{{ item.titulo }}</h3>{% endif %}

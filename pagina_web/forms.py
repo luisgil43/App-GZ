@@ -99,6 +99,29 @@ class SolicitudForm(forms.ModelForm):
         "cotizaciones": "nombre empresa rut cargo correo telefono servicios region comuna ubicacion mensaje fecha_inicio",
         "postulacion": "nombre correo telefono region comuna especialidad experiencia disponibilidad cargo mensaje",
     }
+    EJEMPLOS = {
+        "nombre": "Ej. Camila Pérez",
+        "empresa": "Ej. Constructora Andina SpA",
+        "rut": "Ej. 12.345.678-5",
+        "correo": "Ej. nombre@empresa.cl",
+        "telefono": "Ej. +56 9 1234 5678",
+        "region": "Ej. Región de Antofagasta",
+        "comuna": "Ej. Calama",
+        "ubicacion": "Ej. Sector industrial, a 5 km de Calama",
+        "especialidad": "Ej. Redes de fibra óptica",
+        "experiencia": "Ej. 2",
+        "disponibilidad": "Ej. Inmediata o desde el 15 de marzo",
+    }
+    EJEMPLOS_POR_TIPO = {
+        "cotizaciones": {
+            "cargo": "Ej. Jefa de proyectos",
+            "mensaje": "Ej. Necesitamos inspeccionar una torre y recibir un informe técnico.",
+        },
+        "postulacion": {
+            "cargo": "Ej. Técnico de telecomunicaciones",
+            "mensaje": "Ej. Tengo experiencia en terreno y disponibilidad para viajar.",
+        },
+    }
     sitio_web = forms.CharField(required=False, widget=forms.HiddenInput)
     clave_envio = forms.UUIDField(widget=forms.HiddenInput)
     consentimiento = forms.BooleanField(label="Acepto el tratamiento de mis datos según la política de privacidad")
@@ -107,7 +130,12 @@ class SolicitudForm(forms.ModelForm):
     class Meta:
         model = Solicitud
         fields = "nombre empresa rut cargo correo telefono motivo asunto mensaje servicios region comuna ubicacion fecha_inicio especialidad experiencia disponibilidad consentimiento clave_envio".split()
-        widgets = {"fecha_inicio": forms.DateInput(attrs={"type": "date"}), "mensaje": forms.Textarea(attrs={"rows": 4})}
+        widgets = {
+            "fecha_inicio": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "mensaje": forms.Textarea(attrs={"rows": 4}),
+            "experiencia": forms.TextInput(attrs={"inputmode": "numeric", "pattern": "[0-9]+"}),
+            "telefono": forms.TextInput(attrs={"type": "tel", "autocomplete": "tel"}),
+        }
 
     def __init__(self, *args, tipo, config, **kwargs):
         super().__init__(*args, **kwargs)
@@ -136,6 +164,34 @@ class SolicitudForm(forms.ModelForm):
             self.fields["servicios"].widget = forms.CheckboxSelectMultiple(
                 choices=self.fields["servicios"].choices
             )
+
+        if tipo in self.EJEMPLOS_POR_TIPO:
+            ejemplos = {**self.EJEMPLOS, **self.EJEMPLOS_POR_TIPO[tipo]}
+            for campo, ejemplo in ejemplos.items():
+                if campo in self.fields:
+                    self.fields[campo].widget.attrs["placeholder"] = ejemplo
+            self.fields["nombre"].label = "Nombre y apellido"
+            self.fields["telefono"].label = "Teléfono de contacto"
+            self.fields["telefono"].help_text = "Incluye el código de país, como +56 para Chile."
+            self.fields["adjunto"].help_text = f"Límite total de carga: {config.max_mb} MB."
+            if tipo == "postulacion":
+                self.fields["cargo"].label = "Cargo de interés"
+                self.fields["region"].label = "Región de residencia"
+                self.fields["mensaje"].label = "Mensaje adicional (opcional)"
+                self.fields["experiencia"].label = "Años de experiencia"
+                self.fields["experiencia"].help_text = "Ingresa un número entero de años. Escribe 0 si tienes menos de un año."
+                self.fields["experiencia"].error_messages["invalid"] = "Ingresa los años de experiencia como un número entero."
+                self.fields["adjunto"].widget.attrs["accept"] = ".pdf,.docx"
+            else:
+                self.fields["rut"].label = "RUT de la empresa (opcional)"
+                self.fields["cargo"].label = "Tu cargo en la empresa (opcional)"
+                self.fields["ubicacion"].label = "Ubicación del proyecto"
+                self.fields["fecha_inicio"].label = "Fecha estimada de inicio (opcional)"
+                self.fields["fecha_inicio"].help_text = "Selecciona una fecha en el calendario si ya tienes una estimación."
+                self.fields["servicios"].help_text = "Puedes seleccionar todos los servicios que necesites."
+                self.fields["mensaje"].label = "Descripción del requerimiento"
+                self.fields["adjunto"].help_text += " Formatos: PDF, DOCX, JPG, PNG o WebP."
+                self.fields["adjunto"].widget.attrs["accept"] = ".pdf,.docx,.jpg,.jpeg,.png,.webp"
 
     def clean_adjunto(self):
         archivo = self.cleaned_data.get("adjunto")
