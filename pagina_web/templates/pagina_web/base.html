@@ -1,0 +1,38 @@
+{% load static %}<!doctype html>
+<html lang="es-CL"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ item.seo_titulo|default:titulo }} | {{ config.marca }}</title>
+<meta name="description" content="{{ seo|default:config.seo_descripcion }}">
+<meta property="og:title" content="{{ item.seo_titulo|default:titulo }}"><meta property="og:description" content="{{ seo|default:config.seo_descripcion }}">
+{% if canonical %}<link rel="canonical" href="{{ canonical }}"><meta property="og:url" content="{{ canonical }}">{% endif %}
+{% if preview %}<meta name="robots" content="noindex,nofollow">{% endif %}
+{% if config.favicon_id %}<link rel="icon" href="{% url 'pagina_web:imagen' config.favicon_id %}">{% else %}<link rel="icon" href="{% static 'pagina_web/miltel.webp' %}">{% endif %}
+{% if estructura %}<script type="application/ld+json">{{ estructura }}</script>{% endif %}
+<link rel="stylesheet" href="{% static 'pagina_web/web.css' %}"><script defer src="{% static 'pagina_web/web.js' %}"></script></head>
+<body class="web-miltel"><a class="salto" href="#contenido">Ir al contenido</a>
+<header class="sitio-header">
+  <div class="ancho nav">
+    <a class="marca" href="{% url 'pagina_web:inicio' %}" aria-label="Miltel | GZ Services, inicio">
+      <span class="marca-imagen">
+      {% if config.logo_id %}<img src="{% url 'pagina_web:imagen' config.logo_id %}" alt="" width="60" height="60">{% else %}<img class="marca-original" src="{% static 'pagina_web/miltel.webp' %}" alt="" width="60" height="60">{% endif %}
+      </span><span class="marca-gz">GZ Services</span>
+    </a>
+    <button type="button" class="menu-toggle" aria-controls="menu" aria-expanded="false" hidden><span class="menu-icono" aria-hidden="true"></span>Menú</button>
+    <nav id="menu" aria-label="Navegación principal">
+      <div class="nav-enlaces">
+        <a href="{% url 'pagina_web:inicio' %}"{% if request.resolver_match.url_name == 'inicio' %} aria-current="page"{% endif %}>Inicio</a>
+        <a href="{% url 'pagina_web:nosotros' %}"{% if tipo == 'nosotros' %} aria-current="page"{% endif %}>Nosotros</a>
+        <a href="{% url 'pagina_web:servicios' %}"{% if tipo == 'servicios' %} aria-current="{% if item %}location{% else %}page{% endif %}"{% endif %}>Servicios</a>
+        <a href="{% url 'pagina_web:aplicaciones' %}"{% if request.resolver_match.url_name == 'aplicaciones' %} aria-current="page"{% endif %}>Gestión digital</a>
+        {% if hay_proyectos %}<a href="{% url 'pagina_web:proyectos' %}"{% if tipo == "proyectos" %} aria-current="page"{% endif %}>Proyectos</a>{% endif %}
+        <a href="{% url 'pagina_web:contacto' %}"{% if request.resolver_match.url_name == 'contacto' %} aria-current="page"{% endif %}>Contacto</a>
+      </div>
+      <div class="nav-acciones">
+        <a class="nav-empleo" href="{% url 'pagina_web:ofertas' %}"{% if tipo == 'ofertas' %} aria-current="{% if item %}location{% else %}page{% endif %}"{% endif %}>Trabaja con nosotros</a>
+        <a class="boton" href="{% url 'pagina_web:cotizaciones' %}">Solicitar cotización <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </div>
+</header>
+<main id="contenido">{% block contenido %}{% endblock %}</main>
+<footer><div class="ancho pie"><div><strong>{{ config.marca }}</strong><p>{{ config.pie }}</p><p>Miltel es el nombre de fantasía de {{ config.razon_social }} · {{ config.rut }}</p></div><div><strong>Oficina</strong><p>{{ config.direccion }}</p><a href="https://www.google.com/maps/search/?api=1&amp;query={{ config.direccion|urlencode }}">Ver ubicación ↗</a></div><div><strong>Enlaces</strong><a href="{% url 'pagina_web:contacto' %}">Contacto comercial</a><a href="{% url 'pagina_web:ofertas' %}">Trabaja con nosotros</a><a href="{% url 'pagina_web:privacidad' %}">Política de privacidad</a>{% if config.enlace_corporativo %}<a href="{{ config.enlace_corporativo }}">Enlace corporativo</a>{% endif %}</div></div></footer>
+</body></html>

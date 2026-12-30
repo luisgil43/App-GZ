@@ -1,0 +1,10 @@
+{% extends "pagina_web/gestion_base.html" %}
+{% block gestion %}
+<form class="web-actions"><label for="dias">Período</label><select id="dias" name="dias"><option value="7"{% if dias == 7 %} selected{% endif %}>7 días</option><option value="30"{% if dias == 30 %} selected{% endif %}>30 días</option><option value="90"{% if dias == 90 %} selected{% endif %}>90 días</option></select><button class="web-btn">Aplicar</button></form>
+<div class="web-kpis">{% for etiqueta, valor in indicadores %}<div class="web-card"><span>{{ etiqueta }}</span><strong>{{ valor }}</strong></div>{% endfor %}</div>
+<h2>Visitas por día</h2>{% for fila in serie %}<p>{{ fila.dia|date:"d/m/Y" }} · <meter min="0" max="{{ max_visitas|stringformat:"d" }}" value="{{ fila.total|stringformat:"d" }}">{{ fila.total }}</meter> {{ fila.total }}</p>{% empty %}<p>Sin visitas en el período.</p>{% endfor %}
+<h2>Servicios más consultados</h2>{% for fila in ranking %}<p>{{ fila.pagina }} · {{ fila.total }}</p>{% empty %}<p>Sin consultas en el período.</p>{% endfor %}
+{% for etiqueta, puntos, maximo in series %}<h2>{{ etiqueta }} por día</h2>{% for punto in puntos %}<p>{{ punto.dia|date:"d/m/Y" }} · <meter min="0" max="{{ maximo|stringformat:"d" }}" value="{{ punto.total|stringformat:"d" }}">{{ punto.total }}</meter> {{ punto.total }}</p>{% empty %}<p>Sin solicitudes en el período.</p>{% endfor %}{% endfor %}
+<h2>Solicitudes por región</h2>{% for fila in regiones %}<p>{{ fila.region }} · {{ fila.total }}</p>{% empty %}<p>Sin registros por región en el período.</p>{% endfor %}
+<h2>Actividad reciente</h2>{% for item in recientes %}<p><a href="{% url 'pagina_web:editar' item.tipo item.pk %}">{{ item.get_tipo_display }} · {{ item.nombre }}</a> · {{ item.creado|date:"d/m/Y" }}</p>{% empty %}<p>Sin solicitudes en el período.</p>{% endfor %}
+{% endblock %}

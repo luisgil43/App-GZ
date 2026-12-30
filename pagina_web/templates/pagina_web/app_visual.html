@@ -1,0 +1,7 @@
+{% load static %}
+{% if item.imagen_id %}
+  {% url 'pagina_web:imagen' item.imagen_id as visual_app %}
+  <img class="app-producto" src="{{ visual_app }}" alt="{{ item.imagen.alt }}" loading="lazy">
+{% else %}
+  <img class="app-producto" src="{% static 'pagina_web/miltel-gestion.webp' %}" alt="Miltel en dos teléfonos, con el inicio de sesión y el menú de operaciones" loading="lazy" width="1200" height="800">
+{% endif %}

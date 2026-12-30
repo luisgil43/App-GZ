@@ -1,0 +1,11 @@
+{% extends "pagina_web/base.html" %}
+{% block contenido %}
+<section class="cabecera cabecera-servicios"><div class="ancho">
+  <h1>Servicios</h1>
+  <p>Construcción, mantenimiento e ingeniería para infraestructura de telecomunicaciones y redes de fibra óptica.</p>
+</div></section>
+<section class="ancho catalogo-servicios" aria-label="Líneas de servicio">
+  {% include "pagina_web/tarjetas_servicios.html" %}
+</section>
+{% include "pagina_web/contacto_cta.html" %}
+{% endblock %}

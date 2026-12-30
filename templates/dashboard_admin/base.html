@@ -971,6 +971,33 @@
 
         {% endif %}
 
+        {% if request.user.es_admin_general or request.user.es_facturacion %}
+          <li class="group">
+            <div class="flex cursor-pointer items-center justify-between" onclick="toggleMenu(this)">
+              <span class="flex items-center gap-2"><span>🌐</span><span>Página web</span></span><span class="flecha transition-transform duration-200">▶</span>
+            </div>
+            <ul class="submenu hidden space-y-1">
+              <li><a href="{% url 'pagina_web:dashboard' %}">Dashboard web</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'portada' %}">Portada</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'cotizaciones' %}">Cotizaciones web</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'postulacion' %}">Postulaciones web</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'corporativa' %}">Información corporativa</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'servicios' %}">Servicios</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'aplicaciones' %}">Gestión digital</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'proyectos' %}">Proyectos</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'multimedia' %}">Biblioteca multimedia</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'contacto' %}">Contactos comerciales</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'ofertas' %}">Ofertas laborales</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'notificaciones' %}">Notificaciones</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'seo' %}">SEO</a></li>
+              <li><a href="{% url 'pagina_web:gestion_lista' 'auditoria' %}">Auditoría</a></li>
+              <li><a href="{% url 'pagina_web:analitica' %}">Analítica</a></li>
+              <li><a href="{% url 'pagina_web:configuracion' %}">Configuración</a></li>
+              <li><a href="{% url 'pagina_web:inicio' %}">Ver página web</a></li>
+            </ul>
+          </li>
+        {% endif %}
+
         <!-- Finanzas -->
         {% if request.user.es_admin_general or request.user.es_pm or request.user.es_facturacion %}
 

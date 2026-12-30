@@ -1,0 +1,12 @@
+{% extends "pagina_web/gestion_base.html" %}
+{% block gestion %}
+{% if solicitud %}<h2>{{ item.nombre }}</h2><p>Referencia {{ item.referencia }}</p><p>{{ item.empresa }} {{ item.rut }} · {{ item.correo }} · {{ item.telefono }}</p><p>{{ item.region }} {{ item.comuna }} {{ item.ubicacion }}</p><p>{{ item.asunto }} {{ item.motivo }} {{ item.oferta }}</p><p>{{ item.cargo }} {{ item.especialidad }} {{ item.experiencia|default_if_none:"" }} {{ item.disponibilidad }}</p>{{ item.mensaje|linebreaks }}
+{% for servicio in item.servicios.all %}<p>{{ servicio.titulo }}</p>{% endfor %}
+{% for archivo in item.adjuntos.all %}<a class="web-btn" href="{% url 'pagina_web:descargar' archivo.pk %}">Descargar {{ archivo.nombre }}</a>{% endfor %}{% endif %}
+{% if modulo == 'multimedia' and item.pk %}<img src="{% url 'pagina_web:imagen_gestion' item.pk %}" alt="{{ item.alt }}"><p>{{ item.archivo.size|filesizeformat }} · WebP</p><p>Usos en contenidos: {{ item.portadas.count }} imágenes principales y {{ item.galerias.count }} galerías.</p>{% endif %}
+{% if contenido and item.pk %}<a class="web-btn" href="{% url 'pagina_web:previa' item.pk %}">Vista previa ↗</a>{% endif %}
+<form class="editor" method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_div }}<button class="web-btn primary">Guardar cambios</button></form>
+{% if item.pk and modulo == 'multimedia' or item.pk and modulo == 'postulacion' and item.estado == 'Archivada' %}
+<details><summary>Eliminar registro</summary><p>Confirma la eliminación de este registro y sus archivos asociados.</p><form method="post" action="{% url 'pagina_web:eliminar' modulo item.pk %}">{% csrf_token %}<button class="web-btn">Confirmar eliminación</button></form></details>{% endif %}
+{% if historial %}<h2>Historial</h2>{% for evento in historial %}<p>{{ evento.fecha }} · {{ evento.usuario }} · {{ evento.accion }} · {{ evento.cambios }}</p>{% endfor %}{% endif %}
+{% endblock %}

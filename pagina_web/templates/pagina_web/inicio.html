@@ -1,0 +1,43 @@
+{% extends "pagina_web/base.html" %}{% load static %}
+{% block contenido %}
+<section class="hero" aria-label="Infraestructura de telecomunicaciones">
+  <div class="hero-media" aria-hidden="true">
+    <img src="{% static 'pagina_web/conectividad-portada.webp' %}" alt="" fetchpriority="high" width="1280" height="720">
+    <video data-video-portada data-src="{% static 'pagina_web/conectividad-miltel.mp4' %}" muted loop playsinline preload="none" tabindex="-1"></video>
+  </div>
+  <div class="ancho hero-texto"><p class="etiqueta">Ingeniería · Infraestructura · Telecomunicaciones</p>
+  <h1>{{ config.titulo_inicio }}</h1><p>{{ config.texto_inicio }}</p>
+  <div class="acciones"><a class="boton" href="{% url 'pagina_web:cotizaciones' %}">Solicitar cotización ↗</a><a class="boton claro" href="{% url 'pagina_web:servicios' %}">Conoce nuestros servicios</a></div></div>
+  <div class="ancho hero-pie"><button type="button" data-control-video aria-label="Reproducir video de portada" hidden><span aria-hidden="true">▶</span></button></div>
+</section>
+<section class="ancho seccion">
+  <div class="encabezado"><h2>Nuestros servicios</h2><a class="enlace" href="{% url 'pagina_web:servicios' %}">Ver catálogo ↗</a></div>
+  {% include "pagina_web/tarjetas_servicios.html" %}
+</section>
+<section class="app-operaciones" aria-labelledby="app-portada">
+  <div class="ancho intro">
+    <div>
+      <h2 id="app-portada">Tecnología propia para una gestión más eficiente</h2>
+      <p>Usamos Miltel para coordinar el trabajo en terreno, organizar evidencias por requerimiento y preparar reportes fotográficos a partir de los datos registrados.</p>
+      <a class="boton" href="{% url 'pagina_web:aplicaciones' %}">Conoce nuestra gestión digital ↗</a>
+    </div>
+    {% include "pagina_web/app_visual.html" with item=app_miltel %}
+  </div>
+</section>
+<section class="ancho seccion intro" aria-labelledby="nosotros-portada">
+  <h2 id="nosotros-portada">Quiénes somos</h2>
+  <div><p>{{ nosotros.resumen }}</p><p>Nuestra experiencia se concentra en infraestructura de telecomunicaciones. Combinamos ejecución en terreno, coordinación técnica y herramientas propias para documentar cada intervención.</p><a class="enlace" href="{% url 'pagina_web:nosotros' %}">Conoce a Miltel ↗</a></div>
+</section>
+{% if proyectos %}
+<section class="fondo"><div class="ancho seccion">
+  <div class="encabezado"><h2>Proyectos ejecutados</h2><a class="enlace" href="{% url 'pagina_web:proyectos' %}">Ver proyectos ↗</a></div>
+  <div class="tarjetas">{% for item in proyectos %}<article>{% include "pagina_web/foto.html" %}<h3>{{ item.titulo }}</h3><p>{{ item.region }}</p><a href="{% url 'pagina_web:detalle_proyectos' item.slug %}">Conocer el proyecto ↗</a></article>{% endfor %}</div>
+</div></section>
+{% endif %}
+<section class="fondo"><div class="ancho seccion">
+  <h2>Sectores a los que nos dirigimos</h2>
+  <p>Nuestra experiencia se concentra en telecomunicaciones. Ofrecemos capacidades aplicables a torres, estructuras e infraestructura de comunicaciones en estos sectores, con un alcance definido para cada intervención.</p>
+  <ul class="sectores-lista"><li>Telecomunicaciones</li><li>Minería e industria</li><li>Energía</li><li>Radiodifusión y comunicaciones críticas</li></ul>
+</div></section>
+{% include "pagina_web/contacto_cta.html" %}
+{% endblock %}

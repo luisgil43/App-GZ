@@ -1,0 +1,26 @@
+{% extends "dashboard_admin/base.html" %}
+{% block title %}{{ titulo }} · Página web{% endblock %}
+{% block extra_css %}<style>
+.web-panel{background:white;color:#162232;border:1px solid #dbe3ed;border-radius:18px;padding:clamp(16px,3vw,32px)}
+.web-panel a{color:#084b81}.web-panel h1{font-size:clamp(24px,4vw,34px);font-weight:800;margin-bottom:12px}
+.web-panel h2{font-size:18px;font-weight:700;margin:14px 0}.web-nav,.web-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.web-panel .web-btn,.web-nav a{border-radius:8px;border:1px solid #c9d8e6;padding:7px 12px;background:#f4f8fb;color:#124364;display:inline-block;cursor:pointer}
+.web-panel .primary{background:#0a526f;color:white;border-color:#0a526f}
+.web-panel form>div{margin-bottom:14px}.web-panel label{display:block;font-weight:600;margin-bottom:4px}
+.web-panel :is(input:not([type=checkbox]),select,textarea){max-width:100%;border:1px solid #b7c8db;border-radius:8px;padding:7px 10px;background:white}
+.web-panel form.editor :is(input:not([type=checkbox]),select,textarea){width:100%}
+.web-panel .errorlist{color:#a01921}.web-scroll{overflow:auto}.web-panel table{border-collapse:collapse;width:100%;min-width:480px}
+.web-panel :is(th,td){padding:10px;text-align:left;border-bottom:1px solid #e3eaf2;vertical-align:top}
+.web-panel th,.web-card{background:#f2f6fa}.web-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0}
+.web-card{border:1px solid #dbe5f0;border-radius:12px;padding:12px}.web-card strong{display:block;font-size:24px}.web-panel img{max-width:200px}
+.web-panel details{padding:10px;border:1px solid #dbe5f0;border-radius:9px;margin-top:12px}
+</style>{% endblock %}
+{% block dashboard_content %}
+<section class="web-panel"><h1>{{ titulo }}</h1>
+<nav class="web-nav" aria-label="Página web">
+<a href="{% url 'pagina_web:dashboard' %}">Dashboard web</a>
+{% for clave, texto in menu %}<a href="{% if clave == 'analitica' %}{% url 'pagina_web:analitica' %}{% else %}{% url 'pagina_web:gestion_lista' clave %}{% endif %}">{{ texto }}</a>{% endfor %}
+<a href="{% url 'pagina_web:configuracion' %}">Configuración</a><a href="{% url 'pagina_web:inicio' %}">Ver página web ↗</a>
+</nav>
+{% block gestion %}{% endblock %}
+</section>{% endblock %}

@@ -125,6 +125,7 @@ INSTALLED_APPS = [
     "django.contrib.humanize",
     # Scano ML Collector
     "scano_ml.apps.ScanoMlConfig",
+    "pagina_web",
 ]
 
 # ===============================
@@ -136,6 +137,7 @@ MIDDLEWARE = [
     "usuarios.middleware.ActivitySessionMiddleware",
     "usuarios.middleware.ChileTimezoneMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "pagina_web.middleware.LimitesWebMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -347,7 +349,7 @@ EMPRESA_ACTIVIDAD_ECONOMICA = "123456"  # Código del SII
 EMPRESA_FECHA_RESOLUCION = "2020-01-01"
 EMPRESA_NUMERO_RESOLUCION = "80"
 
-CSRF_FAILURE_VIEW = "usuarios.views.csrf_error_view"
+CSRF_FAILURE_VIEW = "pagina_web.errores.csrf"
 
 # ===============================
 # Sesiones

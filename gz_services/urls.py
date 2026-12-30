@@ -12,6 +12,7 @@ from django.urls import include, path
 from django.views.generic.base import RedirectView
 
 from dashboard import views as dashboard_views
+from pagina_web.publica import robots as robots_web
 
 
 def health_check(request):
@@ -20,7 +21,12 @@ def health_check(request):
 
 from django.views.generic import TemplateView
 
+handler404 = "pagina_web.errores.no_encontrado"
+handler500 = "pagina_web.errores.error_servidor"
+
 urlpatterns = [
+    path("web/", include("pagina_web.urls")),
+    path("robots.txt", robots_web, name="robots_web"),
     path("terminos/", TemplateView.as_view(template_name="public/terminos.html"), name="terminos_servicio"),
     path("privacidad/", TemplateView.as_view(template_name="public/privacidad.html"), name="politica_privacidad"),
     path("soporte/", TemplateView.as_view(template_name="public/soporte.html"), name="soporte_tecnico"),

@@ -1,0 +1,14 @@
+<div class="catalogo-tarjetas">
+  {% for item in servicios %}
+  <article class="ficha-servicio">
+    {% if item.imagen_id or item.imagen_inicial %}
+    <figure>{% include "pagina_web/foto.html" %}{% if not item.imagen_id %}<figcaption>Imagen ilustrativa</figcaption>{% endif %}</figure>
+    {% endif %}
+    <div class="ficha-servicio-texto">
+      {% if tipo == "servicios" %}<h2>{{ item.titulo }}</h2>{% else %}<h3>{{ item.titulo }}</h3>{% endif %}
+      {% if item.resumen %}<p>{{ item.resumen }}</p>{% endif %}
+      {% if item.descripcion %}<a class="enlace" href="{% url 'pagina_web:detalle_servicios' item.slug %}" aria-label="Conocer más sobre {{ item.titulo|lower }}">Conocer más <span aria-hidden="true">↗</span></a>{% endif %}
+    </div>
+  </article>
+  {% empty %}<p>No hay servicios publicados por el momento.</p>{% endfor %}
+</div>

@@ -1,0 +1,2 @@
+{% load static %}{% if item.imagen_id %}{% if preview %}{% url 'pagina_web:imagen_gestion' item.imagen_id as url_foto %}{% else %}{% url 'pagina_web:imagen' item.imagen_id as url_foto %}{% endif %}<img src="{{ url_foto }}" alt="{{ item.imagen.alt }}" loading="lazy">
+{% elif item.imagen_inicial %}<img src="{% static item.imagen_inicial %}" alt="{{ item.titulo }}" loading="lazy">{% endif %}

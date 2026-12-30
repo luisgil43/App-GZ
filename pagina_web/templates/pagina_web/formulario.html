@@ -1,0 +1,9 @@
+{% extends "pagina_web/base.html" %}
+{% block contenido %}
+<section class="cabecera"><div class="ancho"><h1>{{ titulo }}</h1>{% if tipo == "contacto" %}<p>Cuéntanos qué necesitas, dónde se realizará el trabajo y qué alcance tienes previsto.</p>{% endif %}{% if oferta %}<p>{{ oferta.titulo }}</p>{% endif %}</div></section>
+<section class="ancho seccion"><div class="formulario">
+{% if error %}<p role="alert" class="errorlist">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_div }}
+<p><a href="{% url 'pagina_web:privacidad' %}">Leer política de privacidad</a></p>
+<button class="boton" type="submit">Enviar solicitud ↗</button>
+</form></div></section>{% endblock %}

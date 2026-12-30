@@ -1,0 +1,67 @@
+{% extends "pagina_web/base.html" %}{% load static %}
+{% block contenido %}
+<section class="app-cabecera"><div class="ancho intro">
+  <div><h1>Tecnología propia para una gestión más eficiente</h1>
+  <p>{{ item.resumen|default:"Usamos Miltel y herramientas propias para conectar el trabajo en terreno con el seguimiento y la preparación de entregables." }}</p>
+  <div class="acciones">
+    {% if config.app_google_play %}<a class="boton" href="{{ config.app_google_play }}">Google Play ↗</a>{% else %}<span class="app-plataforma">Android · Google Play</span>{% endif %}
+    {% if config.app_app_store %}<a class="boton" href="{{ config.app_app_store }}">App Store ↗</a>{% else %}<span class="app-plataforma">iPhone · App Store</span>{% endif %}
+  </div></div>
+  <figure class="gestion-visual">{% include "pagina_web/app_visual.html" %}{% if not item.imagen_id %}<figcaption>Composición ilustrativa a partir de pantallas de Miltel.</figcaption>{% endif %}</figure>
+</div></section>
+<section class="ancho seccion gestion-beneficios">
+  <h2>Cómo apoyamos cada intervención</h2>
+  <dl>
+    <div><dt>Trazabilidad de las intervenciones</dt><dd>Vinculamos las fotos, la ubicación y las observaciones con el trabajo al que corresponden.</dd></div>
+    <div><dt>Seguimiento de avances</dt><dd>Revisamos el estado de las tareas y las evidencias pendientes antes de cerrar una intervención.</dd></div>
+    <div><dt>Control documental</dt><dd>Organizamos los registros por servicio y requerimiento para facilitar su revisión.</dd></div>
+    <div><dt>Preparación de entregables</dt><dd>Al generar el reporte, Miltel reúne automáticamente las evidencias y sus datos en Excel.</dd></div>
+  </dl>
+</section>
+<section class="ancho seccion" aria-labelledby="flujo-miltel">
+  <h2 id="flujo-miltel">De la foto al reporte</h2>
+  <p class="app-flujo-intro">Captura la evidencia en terreno. Al generar el reporte, Miltel reúne automáticamente las fotos y sus datos en un solo documento.</p>
+  <ol class="app-proceso">
+    <li>
+      <div class="app-proceso-visual">
+        <img src="{% static 'pagina_web/miltel-evidencia.webp' %}" alt="Captura en terreno con coordenadas geográficas y precisión GPS en la pantalla del teléfono" width="1200" height="800" loading="lazy">
+      </div>
+      <h3>Captura con GPS</h3>
+      <p>Toma la foto desde el teléfono y guarda las coordenadas y la precisión de la captura.</p>
+    </li>
+    <li>
+      <div class="app-proceso-visual app-proceso-ficha">
+        <div aria-hidden="true">
+          <strong>Requerimiento fotográfico</strong>
+          <span>Gabinete de telecomunicaciones</span>
+          <span class="app-proceso-check"><b>✓</b> Evidencia vinculada</span>
+          <span class="app-proceso-check"><b>✓</b> Ubicación, fecha y nota</span>
+        </div>
+      </div>
+      <h3>Organiza por requerimiento</h3>
+      <p>La evidencia queda asociada al servicio, con su ubicación, fecha y nota.</p>
+    </li>
+    <li>
+      <div class="app-proceso-visual app-proceso-reporte">
+        <div aria-hidden="true">
+          <span>MILTEL</span><strong>Reporte fotográfico</strong>
+          <div class="app-reporte-fila"><img src="{% static 'pagina_web/miltel-evidencia.webp' %}" alt="" loading="lazy"><div>Gabinete de telecomunicaciones<br>GPS · ± 6 m</div></div>
+          <span class="app-reporte-exportacion">Excel</span>
+        </div>
+      </div>
+      <h3>Genera el reporte</h3>
+      <p>Miltel ordena las fotos por requerimiento y arma el reporte en Excel con la información registrada.</p>
+    </li>
+  </ol>
+  <p class="nota-visual">Demostración ilustrativa con coordenadas de ejemplo.</p>
+  {% if item.descripcion %}<div class="detalle">{{ item.descripcion|linebreaks }}</div>{% endif %}
+</section>
+<section class="fondo"><div class="ancho seccion">
+  <h2>Dentro de la app</h2>
+  <div class="app-pantallas">
+    <figure><img src="{% static 'pagina_web/miltel-acceso.webp' %}" alt="Pantalla de acceso de Miltel" loading="lazy"><figcaption>Inicio de sesión</figcaption></figure>
+    <figure><img src="{% static 'pagina_web/miltel-menu.webp' %}" alt="Menú móvil de la plataforma Miltel" loading="lazy"><figcaption>Menú de gestión</figcaption></figure>
+    {% for foto in item.galeria.all %}<figure><img src="{% url 'pagina_web:imagen' foto.pk %}" alt="{{ foto.alt }}" loading="lazy"><figcaption>{{ foto.titulo }}</figcaption></figure>{% endfor %}
+  </div>
+</div></section>
+{% endblock %}

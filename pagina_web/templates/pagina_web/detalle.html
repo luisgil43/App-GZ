@@ -1,0 +1,18 @@
+{% extends "pagina_web/base.html" %}
+{% block contenido %}
+<section class="cabecera"><div class="ancho">{% if preview %}<p>Vista previa de administración</p>{% endif %}{% if tipo == "servicios" and linea_cotizacion and linea_cotizacion.pk != item.pk %}<p class="etiqueta">{{ linea_cotizacion.titulo }}</p>{% elif item.categoria and item.categoria != item.titulo %}<p class="etiqueta">{{ item.categoria }}</p>{% endif %}<h1>{{ item.titulo }}</h1><p>{{ item.resumen }}</p></div></section>
+<section class="ancho seccion detalle">{% include "pagina_web/foto.html" %}
+{% if tipo == "servicios" and item.imagen_inicial and not item.imagen_id %}<p class="nota-visual">Imagen ilustrativa</p>{% endif %}
+{% if tipo == "proyectos" %}
+  <h2>Necesidad del cliente</h2>{{ item.necesidad|linebreaks }}
+  <h2>Alcance ejecutado</h2>{{ item.descripcion|linebreaks }}
+  <h2>Resultado verificable</h2>{{ item.resultado|linebreaks }}
+{% else %}{{ item.descripcion|linebreaks }}{% endif %}
+{% if item.region %}<p>{{ item.region }} · {{ item.comuna }}</p>{% endif %}
+{% if tipo == "ofertas" %}{% if item.funciones %}<h2>Funciones</h2>{{ item.funciones|linebreaks }}{% endif %}{% if item.requisitos %}<h2>Requisitos</h2>{{ item.requisitos|linebreaks }}{% endif %}<p>{{ item.experiencia }} {{ item.jornada }} {{ item.contrato }}</p>{% if item.vacantes %}<p>Vacantes disponibles · {{ item.vacantes }}</p>{% endif %}{% if item.fecha_cierre %}<p>Cierre de postulaciones · {{ item.fecha_cierre }}</p>{% endif %}{% if not preview %}<a class="boton" href="{% url 'pagina_web:postular_oferta' item.slug %}">Postular a esta oferta ↗</a>{% endif %}{% endif %}
+{% if item.cliente_id and item.cliente.activo and item.cliente.estado == 'publicado' %}<p>Cliente · {{ item.cliente.titulo }}</p>{% endif %}
+{% if tipo == "servicios" and not preview %}<p><a class="boton" href="{% url 'pagina_web:cotizaciones' %}{% if linea_cotizacion %}?servicio={{ linea_cotizacion.slug|urlencode }}{% endif %}">Cotizar este servicio ↗</a></p>{% endif %}
+{% if relacionados %}<h2>{% if tipo == "servicios" %}Alcances del servicio{% else %}Servicios relacionados{% endif %}</h2><ul>{% for servicio in relacionados %}<li><a href="{% url 'pagina_web:detalle_servicios' servicio.slug %}">{{ servicio.titulo }}</a></li>{% endfor %}</ul>{% endif %}
+{% if item.fecha_inicio and tipo == "proyectos" %}<p>Ejecución · {{ item.fecha_inicio }}</p>{% endif %}
+{% if item.galeria.exists %}<div class="zonas">{% for foto in item.galeria.all %}{% if preview %}{% url 'pagina_web:imagen_gestion' foto.pk as foto_url %}{% else %}{% url 'pagina_web:imagen' foto.pk as foto_url %}{% endif %}<img src="{{ foto_url }}" alt="{{ foto.alt }}" loading="lazy">{% endfor %}</div>{% endif %}
+</section>{% endblock %}

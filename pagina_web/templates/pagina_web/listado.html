@@ -1,0 +1,13 @@
+{% extends "pagina_web/base.html" %}
+{% block contenido %}
+<section class="cabecera"><div class="ancho"><h1>{{ titulo }}</h1>{% if tipo == 'ofertas' %}<p>Construye tu futuro con nosotros.</p>{% endif %}</div></section>
+<section class="ancho seccion"><div class="tarjetas">
+{% for item in registros %}<article>{% include "pagina_web/foto.html" %}<h2>{{ item.titulo }}</h2><p>{{ item.resumen }}</p>
+{% if tipo == "servicios" %}<a href="{% url 'pagina_web:detalle_servicios' item.slug %}">Ver servicio ↗</a>
+{% elif tipo == "proyectos" %}<p>{{ item.region }}</p><a href="{% url 'pagina_web:detalle_proyectos' item.slug %}">Ver proyecto ↗</a>
+{% elif tipo == "ofertas" %}<p>{{ item.region }} · {{ item.comuna }}</p><a href="{% url 'pagina_web:detalle_ofertas' item.slug %}">Ver oferta ↗</a>
+{% endif %}
+</article>{% empty %}<p>No hay publicaciones disponibles por el momento.</p>{% endfor %}</div>
+{% if registros.has_other_pages %}<nav class="franja acciones" aria-label="Paginación">{% if registros.has_previous %}<a href="?page={{ registros.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ registros.number }} de {{ registros.paginator.num_pages }}</span>{% if registros.has_next %}<a href="?page={{ registros.next_page_number }}">Siguiente</a>{% endif %}</nav>{% endif %}
+{% if tipo == "ofertas" %}<div class="franja"><h2>Postulación espontánea</h2><p>Envíanos tu currículum y cuéntanos en qué área te interesa trabajar.</p><a class="boton" href="{% url 'pagina_web:postular' %}">Enviar postulación ↗</a></div>{% endif %}
+</section>{% endblock %}
